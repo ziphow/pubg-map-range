@@ -1,0 +1,58 @@
+"""用户配置：快捷键、停留时间、显示位置。存于 exe 同目录的 config.json。"""
+import json
+import os
+import sys
+from typing import Dict
+
+DEFAULTS: Dict = {
+    "hotkey": "ctrl+f",          # 开启/关闭测距模式
+    "display_seconds": 5.0,       # 距离在屏幕上的停留时间（秒）
+    "position": "top_right",      # top_left / top_right / bottom_left / bottom_right
+    "overlay_opacity": 0.9,
+    "font_size": 26,
+}
+POSITIONS = ("top_left", "top_right", "bottom_left", "bottom_right")
+
+
+def config_path() -> str:
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base, "config.json")
+
+
+def load() -> Dict:
+    cfg = dict(DEFAULTS)
+    path = config_path()
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for k in DEFAULTS:
+                if k in data:
+                    cfg[k] = data[k]
+        except (OSError, ValueError):
+            pass
+    return cfg
+
+
+def save(cfg: Dict) -> None:
+    with open(config_path(), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
+def parse_hotkey(combo: str):
+    """把 'ctrl+f' / 'alt+shift+g' 解析成 (修饰键集合, 主键字符)。"""
+    parts = [p.strip().lower() for p in combo.split("+") if p.strip()]
+    mods = set()
+    key = None
+    for p in parts:
+        if p in ("ctrl", "control"):
+            mods.add("ctrl")
+        elif p == "alt":
+            mods.add("alt")
+        elif p in ("shift",):
+            mods.add("shift")
+        else:
+            key = p
+    if key is None or len(key) != 1:
+        raise ValueError("快捷键需为 'ctrl+f' 这类形式，主键为单个字母")
+    return mods, key

@@ -1,0 +1,47 @@
+"""主程序交互逻辑测试：快捷键解析、热键匹配、点击测距换算。"""
+import config
+import core
+
+
+def test_hotkey_parsing():
+    assert config.parse_hotkey("ctrl+f") == ({"ctrl"}, "f")
+    assert config.parse_hotkey("alt+shift+g") == ({"alt", "shift"}, "g")
+    assert config.parse_hotkey("CTRL+F") == ({"ctrl"}, "f")
+
+
+def test_invalid_hotkey_rejected():
+    for bad in ("ctrl", "f1", "ctrl+shift"):
+        try:
+            config.parse_hotkey(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{bad} 应被拒绝")
+
+
+def test_click_to_distance_full_screen_1920():
+    """1920x1200 屏幕，按空格置中(960,600)，点击右边缘 -> 四档400m/三档800m"""
+    size = (1920, 1200)
+    base = (960, 600)
+    res = core.calc_all_distances((1920, 600), base, size)
+    assert abs(res[0]["meters"] - 400) < 1e-9
+    assert abs(res[1]["meters"] - 800) < 1e-9
+
+
+def test_click_distance_independent_of_screen_size():
+    """不同分辨率下点击相对位置相同，结果应一致"""
+    for size in ((1920, 1200), (1280, 800), (2560, 1600)):
+        w, h = size
+        res = core.calc_all_distances((w, h // 2), (w // 2, h // 2), size)
+        assert abs(res[0]["meters"] - 400) < 1e-9
+        assert abs(res[1]["meters"] - 800) < 1e-9
+
+
+def test_multi_monitor_uses_clicked_screen_center():
+    """点击落在副屏时，基准点应取副屏中心而非主屏"""
+    primary = (1920, 1200)      # 0..1920
+    secondary_geo = (1920, 0, 1280, 800)  # x,y,w,h -> center (2560,400)
+    sx, sy, sw, sh = secondary_geo
+    base = (sx + sw / 2, sy + sh / 2)
+    res = core.calc_all_distances((sx + sw, sy + sh / 2), base, (sw, sh))
+    assert abs(res[0]["meters"] - 400) < 1e-9
