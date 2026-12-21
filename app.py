@@ -84,9 +84,10 @@ CALIBRATION_TEXT = """<h3>使用前必读：游戏设置</h3>
 <li>按快捷键（默认 <b>Ctrl+F</b>）开启测距模式</li>
 <li>左键点击目标点，两挡距离立即显示在屏幕边，按迫击炮需要取用</li>
 <li>多次点击只保留最新；关闭模式不影响已显示结果的停留时间</li>
-<li>结果页下方控制条显示剩余秒数倒计时，可随时点 × 主动关闭，或拖右下角手柄调整字号与窗口大小（自动保存，下次沿用）</li>
-<li>结果页始终贴合内容最小尺寸：开启高低差时自动变大、关闭时自动回缩</li>
-<li>关闭设置窗口时默认最小化到系统托盘；如需退出程序，请在「测距设置」中将「关闭窗口时」设为「退出程序」</li>
+<li>结果页下方控制条显示剩余秒数倒计时，可随时点 × 主动关闭；拖动 ✥ 可移动结果页位置，拖动 ◢ 可调整字号与窗口大小（均自动保存，下次沿用）</li>
+<li>结果页始终贴合内容最小尺寸：开启高低差时自动变大、关闭时自动回缩；结果为透明背景 + 描边文字，不遮挡游戏画面</li>
+<li>关闭设置窗口时默认最小化到系统托盘；如需退出程序，可点「退出程序」按钮，或在「测距设置」中将「关闭窗口时」设为「退出程序」</li>
+<li>若设置已修改但未保存，关闭窗口时会提示选择「保存并退出 / 不保存退出 / 取消」</li>
 </ol>
 <h3>相关项目</h3>
 <p>需要<b>在具体地图上任意标点测距</b>或查看资源分布（车辆、密室、复活基站等），请访问 <a href='https://github.com/ziphow/pubg-map-toolkit'>ziphow/pubg-map-toolkit</a>。它是网页版、功能更全，但需在网页与游戏间来回切换；本工具专注游戏内即时迫击炮测距，无需切屏。</p>
@@ -179,7 +180,13 @@ class SettingsWindow(QWidget):
         apply_btn.clicked.connect(self._apply)
         layout.addWidget(apply_btn)
 
-        tip = QLabel("提示：程序启动即显示本窗口；按快捷键可随时开关测距模式；关闭本窗口不会退出程序，程序将在系统托盘中继续运行。结果页下方控制条显示倒计时，可主动关闭，或拖动右下角手柄调整大小（自动保存）。")
+        quit_btn = QPushButton("退出程序")
+        quit_btn.setObjectName("quitBtn")
+        quit_btn.setToolTip("关闭并退出本工具")
+        quit_btn.clicked.connect(self.app.quit)
+        layout.addWidget(quit_btn)
+
+        tip = QLabel("提示：程序启动即显示本窗口；按快捷键可随时开关测距模式；关闭本窗口不会退出程序，程序将在系统托盘中继续运行。结果页下方控制条显示倒计时，可主动关闭，拖动 ✥ 移动位置、拖动 ◢ 调整大小（均自动保存）。")
         tip.setWordWrap(True)
         layout.addWidget(tip)
         return page
@@ -199,7 +206,21 @@ class SettingsWindow(QWidget):
         self.mode_btn.setText("关闭测距模式" if active else "开启测距模式")
 
     def closeEvent(self, event):
-        """关闭窗口：默认最小化到系统托盘（保留测距模式），可选退出程序。"""
+        """关闭窗口：默认最小化到系统托盘（保留测距模式），可选退出程序。
+
+        无论哪种方式，若表单有未保存的修改，先弹窗让用户选择：
+        保存并退出 / 不保存退出 / 取消。
+        """
+        if self._has_unsaved_changes():
+            choice = self._confirm_unsaved()
+            if choice == "cancel":
+                event.ignore()
+                return
+            if choice == "save":
+                self._apply()  # 保存（校验失败时不退出）
+                if self._has_unsaved_changes():
+                    event.ignore()
+                    return
         if self.app.cfg.get("close_action", "minimize") == "quit":
             self.app.quit()
         else:
@@ -231,6 +252,41 @@ class SettingsWindow(QWidget):
         config.save(self.app.cfg)
         self.app.overlay._place(self.app.geo)
         QMessageBox.information(self, "已保存", "设置已保存并生效。")
+
+    def _has_unsaved_changes(self) -> bool:
+        """检查表单当前值是否与已保存配置不同。"""
+        cfg = self.app.cfg
+        hk = self.hotkey_edit.text().strip().lower().replace(" ", "")
+        pos = self.pos_combo.currentData()
+        try:
+            levels = [float(x.strip()) for x in self.elev_edit.text().strip().split(",") if x.strip()]
+        except ValueError:
+            return True  # 无法解析的输入视为未保存修改
+        return (
+            hk != cfg.get("hotkey", "ctrl+f")
+            or abs(self.seconds_spin.value() - float(cfg.get("display_seconds", 5.0))) > 1e-6
+            or pos != cfg.get("position", "top_right")
+            or self.close_combo.currentData() != cfg.get("close_action", "minimize")
+            or self.elev_check.isChecked() != bool(cfg.get("elevation_enabled", False))
+            or levels != list(cfg.get("elevation_levels", mortar.DEFAULT_HEIGHTS))
+        )
+
+    def _confirm_unsaved(self) -> str:
+        """有未保存修改时询问如何处理：返回 'save' / 'discard' / 'cancel'。"""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("有未保存的修改")
+        box.setText("设置已修改但尚未保存。是否先保存再退出？")
+        save_btn = box.addButton("保存并退出", QMessageBox.ButtonRole.AcceptRole)
+        discard_btn = box.addButton("不保存退出", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is save_btn:
+            return "save"
+        if clicked is discard_btn:
+            return "discard"
+        return "cancel"
 
 
 class App:

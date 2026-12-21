@@ -13,7 +13,8 @@ DEFAULTS: Dict = {
     "elevation_enabled": False,               # 是否考虑高低差（默认不考虑）
     "elevation_levels": [10, 30, 50, 100],    # 高低差档位（米），可自定义数量与数值
     "overlay_scale": 1.0,                     # 结果页字号缩放系数（0.4~2.0），窗口随内容自适应
-    "close_action": "minimize",               # 点 X：minimize=最小化到托盘 / quit=退出程序
+    "close_action": "minimize",               # 关闭窗口：minimize=最小化到托盘 / quit=退出程序
+    "overlay_pos": [],                        # 结果页自定义位置 [x, y]，空=按 position 角位放置；拖动后自动保存
 }
 POSITIONS = ("top_left", "top_right", "bottom_left", "bottom_right")
 

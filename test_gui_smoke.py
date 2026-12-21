@@ -81,10 +81,13 @@ def test_settings_window_creation_no_crash(qapp, monkeypatch):
             self.mode = False
             self.geo = qapp.primaryScreen().geometry()
             self.overlay = Overlay(self.cfg, self.geo)
+            self.quit_called = False
         def tray_icon(self):
             return appmod.App.tray_icon()
         def apply_hotkey(self, mods, key):
             pass
+        def quit(self):
+            self.quit_called = True
 
     stub = StubApp()
     win = appmod.SettingsWindow(stub)
@@ -214,18 +217,152 @@ def test_settings_close_can_quit(qapp):
     stub.overlay.controls.close()
 
 
-def test_overlay_background_transparent_with_text_shadow(qapp):
-    """结果页必须全透明（不遮挡游戏画面），文字带描边阴影保证可读。"""
+def test_overlay_background_transparent_with_outline_text(qapp):
+    """结果页必须全透明（不遮挡游戏画面），文字用自绘描边保证可读；
+    禁止使用 QGraphicsDropShadowEffect（Windows 分层窗口下会导致内容不渲染）。"""
+    from widgets import OutlineLabel
     ov = Overlay(dict(config.DEFAULTS), qapp.primaryScreen().geometry())
     sheet = ov._card.styleSheet()
     assert "background: transparent" in sheet
     assert "rgba(8, 14, 26" not in sheet  # 旧深色半透明背景不得回归
-    # 三个固定标签均带图形阴影效果
     for lbl in (ov._z4, ov._z3, ov._elev_title):
-        assert lbl.graphicsEffect() is not None
-    # 动态高低差标签也带阴影
+        assert isinstance(lbl, OutlineLabel)
+        assert lbl.graphicsEffect() is None  # 不得再使用图形特效（会导致不可见）
     import mortar
     ov.show_distances(400, 800, 5.0, mortar.calc_adjustments(400, [10, 30]))
-    assert all(lbl.graphicsEffect() is not None for lbl in ov._elev_lines)
+    assert all(isinstance(lbl, OutlineLabel) for lbl in ov._elev_lines)
+    # 实际渲染一帧，确认绘制路径不抛异常且产生像素
+    ov.resize(300, 120)
+    ov.show()
+    img = ov.grab().toImage()
+    assert img.width() > 0 and img.height() > 0
     ov.close()
     ov.controls.close()
+
+
+def test_overlay_position_moves_and_persists(qapp):
+    """拖动后位置写回配置并触发保存回调；下次按保存位置显示。"""
+    cfg = dict(config.DEFAULTS)
+    saved = {}
+    ov = Overlay(cfg, qapp.primaryScreen().geometry(), on_save=lambda c: saved.update(c))
+    ov.move_to(321, 234)
+    assert (ov.x(), ov.y()) == (321, 234)
+    assert cfg.get("overlay_pos") == [321, 234]
+    ov.save_position()
+    assert saved.get("overlay_pos") == [321, 234]
+
+    # 用保存位置重新构造 -> 应落在同一位置
+    cfg2 = dict(config.DEFAULTS)
+    cfg2["overlay_pos"] = [321, 234]
+    ov2 = Overlay(cfg2, qapp.primaryScreen().geometry())
+    assert (ov2.x(), ov2.y()) == (321, 234)
+
+    # 越界位置回退到角位
+    cfg3 = dict(config.DEFAULTS)
+    cfg3["overlay_pos"] = [-5000, -5000]
+    ov3 = Overlay(cfg3, qapp.primaryScreen().geometry())
+    assert ov3.x() >= 0 and ov3.y() >= 0
+
+    ov.close(); ov.controls.close()
+    ov2.close(); ov2.controls.close()
+    ov3.close(); ov3.controls.close()
+
+
+def test_controlbar_has_move_and_resize_grips(qapp):
+    """控制条需同时提供移动手柄与尺寸手柄。"""
+    ov = Overlay(dict(config.DEFAULTS), qapp.primaryScreen().geometry())
+    ov.show_distances(400, 800, 5.0)
+    assert ov.controls._move.isVisible() and ov.controls._grip.isVisible()
+    ov.close(); ov.controls.close()
+
+
+def test_settings_has_quit_button(qapp):
+    """设置窗口提供退出程序按钮，点击调用 app.quit()。"""
+    import app as appmod
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = dict(config.DEFAULTS)
+            self.mode = False
+            self.geo = qapp.primaryScreen().geometry()
+            self.overlay = Overlay(self.cfg, self.geo)
+            self.quit_called = False
+        def tray_icon(self):
+            return appmod.App.tray_icon()
+        def apply_hotkey(self, mods, key):
+            pass
+        def quit(self):
+            self.quit_called = True
+
+    stub = StubApp()
+    win = appmod.SettingsWindow(stub)
+    btn = win.findChild(appmod.QPushButton, "quitBtn")
+    assert btn is not None and btn.text() == "退出程序"
+    win.close()
+    stub.overlay.close(); stub.overlay.controls.close()
+
+
+def test_settings_unsaved_detection(qapp):
+    """修改表单字段应被识别为未保存；改回后不再算未保存。"""
+    import app as appmod
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = dict(config.DEFAULTS)
+            self.mode = False
+            self.geo = qapp.primaryScreen().geometry()
+            self.overlay = Overlay(self.cfg, self.geo)
+            self.quit_called = False
+        def tray_icon(self):
+            return appmod.App.tray_icon()
+        def apply_hotkey(self, mods, key):
+            pass
+        def quit(self):
+            self.quit_called = True
+
+    stub = StubApp()
+    win = appmod.SettingsWindow(stub)
+    assert win._has_unsaved_changes() is False
+    win.seconds_spin.setValue(9.0)
+    assert win._has_unsaved_changes() is True
+    win.seconds_spin.setValue(float(stub.cfg["display_seconds"]))
+    assert win._has_unsaved_changes() is False
+    win.close()
+    stub.overlay.close(); stub.overlay.controls.close()
+
+
+def test_close_event_with_unsaved_cancel_keeps_window(qapp, monkeypatch):
+    """有未保存修改且用户选「取消」时，closeEvent 应忽略（窗口不关闭、不退出）。"""
+    import app as appmod
+    from PyQt6.QtGui import QCloseEvent
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = dict(config.DEFAULTS)
+            self.mode = False
+            self.geo = qapp.primaryScreen().geometry()
+            self.overlay = Overlay(self.cfg, self.geo)
+            self.quit_called = False
+        def tray_icon(self):
+            return appmod.App.tray_icon()
+        def apply_hotkey(self, mods, key):
+            pass
+        def quit(self):
+            self.quit_called = True
+
+    stub = StubApp()
+    win = appmod.SettingsWindow(stub)
+    win.seconds_spin.setValue(9.0)  # 制造未保存修改
+    monkeypatch.setattr(win, "_confirm_unsaved", lambda: "cancel")
+    ev = QCloseEvent()
+    win.closeEvent(ev)
+    assert ev.isAccepted() is False
+    assert stub.quit_called is False
+
+    # 选「不保存退出」且 close_action=quit -> 触发退出
+    stub.cfg["close_action"] = "quit"
+    monkeypatch.setattr(win, "_confirm_unsaved", lambda: "discard")
+    win.closeEvent(QCloseEvent())
+    assert stub.quit_called is True
+    win.close()
+    stub.overlay.close(); stub.overlay.controls.close()

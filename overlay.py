@@ -1,15 +1,48 @@
-"""置顶悬浮窗：内容区鼠标穿透不影响游戏；独立控制条提供倒计时、主动关闭与字号/尺寸联动。"""
+"""置顶悬浮窗：内容区鼠标穿透不影响游戏；独立控制条提供倒计时、主动关闭、拖动移动与字号/尺寸联动。"""
 import time
 from typing import Callable, Dict, List, Optional
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QGuiApplication
 from PyQt6.QtWidgets import (
-    QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QPushButton,
-    QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
+from widgets import OutlineLabel
+
 MIN_SCALE, MAX_SCALE = 0.4, 2.0
+
+
+class MoveGrip(QLabel):
+    """拖动移动整个结果页（内容区鼠标穿透，故移动入口放在控制条上）。"""
+
+    def __init__(self, bar: "ControlBar"):
+        super().__init__("✥")
+        self.bar = bar
+        self.setObjectName("movegrip")
+        self.setToolTip("拖动移动结果页位置（自动保存）")
+        self.setFixedWidth(20)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._start = None
+
+    def mousePressEvent(self, event):
+        ov = self.bar.overlay
+        self._start = (event.globalPosition().x(), event.globalPosition().y(),
+                       ov.x(), ov.y())
+
+    def mouseMoveEvent(self, event):
+        if not self._start:
+            return
+        gx, gy, x0, y0 = self._start
+        ov = self.bar.overlay
+        nx = x0 + (event.globalPosition().x() - gx)
+        ny = y0 + (event.globalPosition().y() - gy)
+        ov.move_to(int(nx), int(ny))
+
+    def mouseReleaseEvent(self, event):
+        if self._start:
+            self.bar.overlay.save_position()
+            self._start = None
 
 
 class ResizeGrip(QLabel):
@@ -43,7 +76,7 @@ class ResizeGrip(QLabel):
 
 
 class ControlBar(QWidget):
-    """独立可交互小窗口：剩余时间倒计时 + 主动关闭 + 尺寸手柄。"""
+    """独立可交互小窗口：剩余时间倒计时 + 主动关闭 + 移动手柄 + 尺寸手柄。"""
 
     def __init__(self, overlay: "Overlay"):
         super().__init__()
@@ -64,20 +97,22 @@ class ControlBar(QWidget):
         self._close.setFixedSize(22, 22)
         self._close.setToolTip("关闭本次结果")
         self._close.clicked.connect(self.close_result)
+        self._move = MoveGrip(self)
         self._grip = ResizeGrip(self)
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 2, 3, 2)
-        lay.setSpacing(6)
+        lay.setSpacing(2)
         lay.addWidget(self._label, 1)
         lay.addWidget(self._close)
+        lay.addWidget(self._move)
         lay.addWidget(self._grip)
         self.setObjectName("bar")
         self.setStyleSheet(
             "#bar { background: rgba(8, 14, 26, 220); border: 1px solid rgba(120, 180, 220, 160);"
             " border-radius: 6px; }"
             " QLabel#countdown { color: #9fb4cf; font-size: 12px; }"
-            " QLabel#grip { color: #9fb4cf; font-size: 14px; }"
+            " QLabel#grip, QLabel#movegrip { color: #9fb4cf; font-size: 14px; }"
             " QPushButton#close { color: #e8f2ff; background: transparent; border: none;"
             " font-size: 16px; }"
             " QPushButton#close:hover { color: #ff7b72; }"
@@ -121,18 +156,18 @@ class Overlay(QWidget):
         self._card = QFrame(self)
         self._card.setObjectName("card")
 
-        self._z4 = QLabel("")
-        self._z3 = QLabel("")
+        self._z4 = OutlineLabel("")
+        self._z3 = OutlineLabel("")
         self._z4.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._z3.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._elev_title = QLabel("")
+        self._z4.set_colors(QColor(255, 255, 255))
+        self._z3.set_colors(QColor(224, 242, 254))
+
+        self._elev_title = OutlineLabel("")
         self._elev_title.setObjectName("elev")
         self._elev_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._elev_lines: List[QLabel] = []
-
-        # 文字加黑色描边阴影：背景全透明后，亮色/暗色游戏画面上都能看清
-        for lbl in (self._z4, self._z3, self._elev_title):
-            self._apply_shadow(lbl)
+        self._elev_title.set_colors(QColor(253, 224, 71))
+        self._elev_lines: List[OutlineLabel] = []
 
         layout = QVBoxLayout(self._card)
         layout.setContentsMargins(18, 12, 18, 12)
@@ -163,15 +198,6 @@ class Overlay(QWidget):
         self.hide()
 
     @staticmethod
-    def _apply_shadow(widget):
-        """文字黑色描边阴影，保证透明背景下任意画面都清晰可读。"""
-        eff = QGraphicsDropShadowEffect(widget)
-        eff.setColor(QColor(0, 0, 0, 240))
-        eff.setBlurRadius(6)
-        eff.setOffset(0, 0)
-        widget.setGraphicsEffect(eff)
-
-    @staticmethod
     def _clamp(value):
         try:
             return max(MIN_SCALE, min(MAX_SCALE, float(value)))
@@ -184,15 +210,13 @@ class Overlay(QWidget):
     def _apply_font(self):
         """按缩放系数刷新字号；窗口随后 adjustSize 贴合内容。"""
         fs = max(7, round(self._base_font * self._scale))
-        small = max(7, round(13 * self._scale))
         elev = max(7, round(15 * self._scale))
         self._font_now = fs
-        # 结果页完全透明，不遮挡游戏画面；仅文字带描边阴影
+        # 背景保持全透明（不遮挡游戏画面），文字由 OutlineLabel 自绘描边
         self._card.setStyleSheet(
             "#card { background: transparent; border: none; }"
-            f" QLabel {{ color: #ffffff; font-size: {fs}px; font-weight: 700; }}"
-            f" QLabel.small {{ color: #dbeafe; font-size: {small}px; font-weight: 400; }}"
-            f" QLabel.elev {{ color: #fde047; font-size: {elev}px; font-weight: 600; }}"
+            f" QLabel {{ font-size: {fs}px; font-weight: 700; }}"
+            f" QLabel.elev {{ font-size: {elev}px; font-weight: 600; }}"
         )
 
     def set_scale(self, scale):
@@ -208,12 +232,34 @@ class Overlay(QWidget):
         if self._on_save:
             self._on_save(self.cfg)
 
+    def move_to(self, x: int, y: int):
+        """移动到指定全局坐标（拖动时实时更新，位置写回配置）。"""
+        self.move(int(x), int(y))
+        self.cfg["overlay_pos"] = [int(self.x()), int(self.y())]
+        self._place_controls()
+
+    def save_position(self):
+        """拖动移动结束后持久化位置，下次启动沿用。"""
+        if self._on_save:
+            self._on_save(self.cfg)
+
     def _place(self, geo):
         margin = 40
-        pos = self.cfg.get("position", "top_right")
         self.adjustSize()
-        x = geo.x() + (geo.width() - self.width() - margin if "right" in pos else margin)
-        y = geo.y() + (geo.height() - self.height() - margin if "bottom" in pos else margin)
+        # 优先用用户拖动后的位置，其次按 position 角位
+        saved = self.cfg.get("overlay_pos") or []
+        x = y = None
+        if isinstance(saved, (list, tuple)) and len(saved) == 2:
+            x, y = int(saved[0]), int(saved[1])
+            # 屏幕变化导致越界时回退到角位
+            if geo is not None:
+                if x < geo.x() - 50 or x > geo.x() + geo.width() - 50 or \
+                   y < geo.y() - 50 or y > geo.y() + geo.height() - 50:
+                    x = y = None
+        if x is None:
+            pos = self.cfg.get("position", "top_right")
+            x = geo.x() + (geo.width() - self.width() - margin if "right" in pos else margin)
+            y = geo.y() + (geo.height() - self.height() - margin if "bottom" in pos else margin)
         self.move(int(x), int(y))
         self._place_controls()
 
@@ -251,10 +297,10 @@ class Overlay(QWidget):
                 hg = adj.get("height")
                 up_s = f"{up} m" if up is not None else "超出"
                 down_s = f"{down} m" if down is not None else "超出"
-                lbl = QLabel(f"±{hg:g}m：高 {up_s}  /  低 {down_s}")
+                lbl = OutlineLabel(f"±{hg:g}m：高 {up_s}  /  低 {down_s}")
                 lbl.setObjectName("elev")
                 lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                self._apply_shadow(lbl)
+                lbl.set_colors(QColor(253, 224, 71))
                 self._layout.addWidget(lbl)
                 self._elev_lines.append(lbl)
         else:
