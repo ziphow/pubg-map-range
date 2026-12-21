@@ -108,30 +108,107 @@ def test_controlbar_countdown_and_active_close(qapp):
     ov.controls.close()
 
 
-def test_overlay_size_persists_via_callback(qapp):
-    """手柄调整尺寸后写回 cfg 并触发保存回调。"""
+
+
+
+def test_overlay_content_fit_and_font_scaling(qapp):
+    """结果页随内容自适应最小尺寸；缩小时字号联动变小；数据变少时窗口回缩。"""
+    ov = Overlay(dict(config.DEFAULTS), qapp.primaryScreen().geometry())
+    ov.show_distances(400, 800, 5.0, None)
+    base_font = ov._font_size()
+
+    # 高低差数据多 -> 窗口更高
+    import mortar
+    ov.show_distances(400, 800, 5.0, mortar.calc_adjustments(400, [10, 30, 50, 100]))
+    assert ov.height() > 120
+    wide_w = ov.width()
+
+    # 缩小：同内容下字号与窗口一起变小
+    ov.set_scale(0.6)
+    assert ov._font_size() < base_font
+    assert ov.width() < wide_w
+    ov.save_size()
+
+    # 切回无高低差（数据变少）-> 窗口自动回缩，不保持大尺寸
+    ov.show_distances(400, 800, 5.0, None)
+    assert ov.height() < 120
+    ov.close()
+    ov.controls.close()
+
+
+def test_overlay_scale_clamped_and_saved(qapp):
     cfg = dict(config.DEFAULTS)
     saved = {}
     ov = Overlay(cfg, qapp.primaryScreen().geometry(), on_save=lambda c: saved.update(c))
-    ov.set_user_size(480, 360)
-    assert cfg["overlay_width"] == 480 and cfg["overlay_height"] == 360
+    ov.set_scale(9.0)
+    assert ov._scale <= 2.0
+    ov.set_scale(0.01)
+    assert ov._scale >= 0.4
     ov.save_size()
-    assert saved["overlay_width"] == 480 and saved["overlay_height"] == 360
+    assert 0.4 <= saved["overlay_scale"] <= 2.0
     ov.close()
     ov.controls.close()
 
 
-def test_overlay_uses_saved_size(qapp):
-    """带保存尺寸的 cfg 构造后应使用该尺寸，不再自适应。"""
-    cfg = dict(config.DEFAULTS)
-    cfg["overlay_width"] = 444
-    cfg["overlay_height"] = 333
-    ov = Overlay(cfg, qapp.primaryScreen().geometry())
-    assert ov.width() == 444 and ov.height() == 333
-    ov.close()
-    ov.controls.close()
+def test_default_config_has_scale_and_close_action():
+    assert config.DEFAULTS["overlay_scale"] == 1.0
+    assert config.DEFAULTS["close_action"] == "minimize"
 
 
-def test_default_config_has_overlay_size_fields():
-    assert config.DEFAULTS["overlay_width"] == 0
-    assert config.DEFAULTS["overlay_height"] == 0
+def test_settings_close_default_minimizes(qapp):
+    """点 X 默认最小化到托盘：窗口隐藏但不销毁，不触发退出。"""
+    import app as appmod
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = dict(config.DEFAULTS)
+            self.mode = False
+            self.geo = qapp.primaryScreen().geometry()
+            self.overlay = Overlay(self.cfg, self.geo)
+            self.quit_called = False
+        def tray_icon(self):
+            return appmod.App.tray_icon()
+        def apply_hotkey(self, mods, key):
+            pass
+        def quit(self):
+            self.quit_called = True
+
+    stub = StubApp()
+    win = appmod.SettingsWindow(stub)
+    from PyQt6.QtGui import QCloseEvent
+    ev = QCloseEvent()
+    win.closeEvent(ev)
+    assert ev.isAccepted() is False
+    assert stub.quit_called is False
+    win.close()
+    stub.overlay.close()
+    stub.overlay.controls.close()
+
+
+def test_settings_close_can_quit(qapp):
+    """配置为退出时，点 X 调用 app.quit()。"""
+    import app as appmod
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = dict(config.DEFAULTS)
+            self.cfg["close_action"] = "quit"
+            self.mode = False
+            self.geo = qapp.primaryScreen().geometry()
+            self.overlay = Overlay(self.cfg, self.geo)
+            self.quit_called = False
+        def tray_icon(self):
+            return appmod.App.tray_icon()
+        def apply_hotkey(self, mods, key):
+            pass
+        def quit(self):
+            self.quit_called = True
+
+    stub = StubApp()
+    win = appmod.SettingsWindow(stub)
+    from PyQt6.QtGui import QCloseEvent
+    win.closeEvent(QCloseEvent())
+    assert stub.quit_called is True
+    win.close()
+    stub.overlay.close()
+    stub.overlay.controls.close()

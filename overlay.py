@@ -1,4 +1,4 @@
-"""置顶悬浮窗：内容区鼠标穿透不影响游戏；独立控制条提供倒计时、主动关闭与尺寸调整。"""
+"""置顶悬浮窗：内容区鼠标穿透不影响游戏；独立控制条提供倒计时、主动关闭与字号/尺寸联动。"""
 import time
 from typing import Callable, Dict, List, Optional
 
@@ -8,35 +8,32 @@ from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
+MIN_SCALE, MAX_SCALE = 0.4, 2.0
+
 
 class ResizeGrip(QLabel):
-    """拖动调整结果页尺寸的角柄（控制条自身不穿透，故可接收鼠标事件）。"""
+    """拖动调整字号：窗口始终贴合内容，缩小窗口即缩小字体。"""
 
     def __init__(self, bar: "ControlBar"):
         super().__init__("◢")
         self.bar = bar
         self.setObjectName("grip")
-        self.setToolTip("拖动调整结果页大小（自动保存）")
+        self.setToolTip("拖动调整结果页大小（字体随之缩放，自动保存）")
         self.setFixedWidth(20)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._start = None
 
     def mousePressEvent(self, event):
         ov = self.bar.overlay
-        self._start = (
-            event.globalPosition().x(),
-            event.globalPosition().y(),
-            max(1, ov.width()),
-            max(1, ov.height()),
-        )
+        self._start = (event.globalPosition().x(), ov._scale, max(1, ov.width()))
 
     def mouseMoveEvent(self, event):
         if not self._start:
             return
-        px, py, w0, h0 = self._start
+        px, scale0, w0 = self._start
         dx = event.globalPosition().x() - px
-        dy = event.globalPosition().y() - py
-        self.bar.overlay.set_user_size(max(200, int(w0 + dx)), max(120, int(h0 + dy)))
+        # 字号与文本宽度近似线性，按宽度比例换算缩放系数
+        self.bar.overlay.set_scale(scale0 * (w0 + dx) / w0)
 
     def mouseReleaseEvent(self, event):
         if self._start:
@@ -74,6 +71,7 @@ class ControlBar(QWidget):
         lay.addWidget(self._label, 1)
         lay.addWidget(self._close)
         lay.addWidget(self._grip)
+        self.setObjectName("bar")
         self.setStyleSheet(
             "#bar { background: rgba(8, 14, 26, 220); border: 1px solid rgba(120, 180, 220, 160);"
             " border-radius: 6px; }"
@@ -83,7 +81,6 @@ class ControlBar(QWidget):
             " font-size: 16px; }"
             " QPushButton#close:hover { color: #ff7b72; }"
         )
-        self.setObjectName("bar")
 
         self._timer = QTimer(self)
         self._timer.setInterval(100)
@@ -107,7 +104,6 @@ class ControlBar(QWidget):
             self._label.setText(f"剩余 {remain:.1f} 秒")
 
     def close_result(self):
-        """主动关闭：立即停止倒计时并隐藏结果与控制条。"""
         self._timer.stop()
         self.overlay.clear_result()
 
@@ -117,16 +113,12 @@ class Overlay(QWidget):
         super().__init__()
         self.cfg = cfg
         self._on_save = on_save
+        self._base_font = max(8, int(cfg.get("font_size", 26)))
+        self._scale = self._clamp(cfg.get("overlay_scale", 1.0))
+        self._font_now = self._base_font
+
         self._card = QFrame(self)
         self._card.setObjectName("card")
-        font_size = int(cfg.get("font_size", 26))
-        self._card.setStyleSheet(
-            "#card { background: rgba(8, 14, 26, 210); border: 1px solid rgba(120, 180, 220, 160);"
-            " border-radius: 10px; }"
-            f" QLabel {{ color: #e8f2ff; font-size: {font_size}px; font-weight: 700; }}"
-            " QLabel.small { color: #9fb4cf; font-size: 13px; font-weight: 400; }"
-            " QLabel.elev { color: #fbbf24; font-size: 15px; font-weight: 600; }"
-        )
 
         self._z4 = QLabel("")
         self._z3 = QLabel("")
@@ -148,6 +140,7 @@ class Overlay(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self._card)
         self._layout = layout
+        self._apply_font()
 
         flags = (
             Qt.WindowType.FramelessWindowHint
@@ -160,28 +153,57 @@ class Overlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         self.controls = ControlBar(self)
-        self._fixed_size = False
-        w = int(cfg.get("overlay_width", 0) or 0)
-        h = int(cfg.get("overlay_height", 0) or 0)
-        if w > 0 and h > 0:
-            self._fixed_size = True
-            self.resize(w, h)
-
+        self.adjustSize()
         self._place(screen_geometry)
         self.hide()
+
+    @staticmethod
+    def _clamp(value):
+        try:
+            return max(MIN_SCALE, min(MAX_SCALE, float(value)))
+        except (TypeError, ValueError):
+            return 1.0
+
+    def _font_size(self) -> int:
+        return self._font_now
+
+    def _apply_font(self):
+        """按缩放系数刷新字号；窗口随后 adjustSize 贴合内容。"""
+        fs = max(7, round(self._base_font * self._scale))
+        small = max(7, round(13 * self._scale))
+        elev = max(7, round(15 * self._scale))
+        self._font_now = fs
+        self._card.setStyleSheet(
+            "#card { background: rgba(8, 14, 26, 210); border: 1px solid rgba(120, 180, 220, 160);"
+            " border-radius: 10px; }"
+            f" QLabel {{ color: #e8f2ff; font-size: {fs}px; font-weight: 700; }}"
+            f" QLabel.small {{ color: #9fb4cf; font-size: {small}px; font-weight: 400; }}"
+            f" QLabel.elev {{ color: #fbbf24; font-size: {elev}px; font-weight: 600; }}"
+        )
+
+    def set_scale(self, scale):
+        """设定字号缩放（0.4~2.0），窗口立即按新字号贴合内容。"""
+        self._scale = self._clamp(scale)
+        self._apply_font()
+        self.adjustSize()
+        self.cfg["overlay_scale"] = self._scale
+        self._place_controls()
+
+    def save_size(self):
+        """拖动结束后持久化缩放系数，下次启动沿用。"""
+        if self._on_save:
+            self._on_save(self.cfg)
 
     def _place(self, geo):
         margin = 40
         pos = self.cfg.get("position", "top_right")
-        if not self._fixed_size:
-            self.adjustSize()
+        self.adjustSize()
         x = geo.x() + (geo.width() - self.width() - margin if "right" in pos else margin)
         y = geo.y() + (geo.height() - self.height() - margin if "bottom" in pos else margin)
         self.move(int(x), int(y))
         self._place_controls()
 
     def _place_controls(self):
-        """控制条贴在结果页下方，贴近底边时改放上方；宽度与结果页对齐。"""
         bar = self.controls
         bar.adjustSize()
         h = bar.height()
@@ -196,25 +218,11 @@ class Overlay(QWidget):
         bar.move(int(x), int(y))
         bar.resize(max(self.width(), 200), h)
 
-    def set_user_size(self, w: int, h: int):
-        """由尺寸手柄调用：设定结果页尺寸并即时刷新控制条位置。"""
-        self._fixed_size = True
-        self.resize(int(w), int(h))
-        self.cfg["overlay_width"] = int(w)
-        self.cfg["overlay_height"] = int(h)
-        self._place_controls()
-
-    def save_size(self):
-        """拖动结束后持久化尺寸，下次启动沿用。"""
-        if self._on_save:
-            self._on_save(self.cfg)
-
     def show_distances(self, meters_z4, meters_z3, seconds, adjustments: Optional[list] = None):
-        """显示一次点击结果；多次点击只保留最新并重置停留计时。"""
+        """显示一次点击结果；内容多少决定窗口大小，始终贴合内容最小尺寸。"""
         self._z4.setText(f"四档  {meters_z4:.0f} m")
         self._z3.setText(f"三档  {meters_z3:.0f} m")
 
-        # 清理旧的高低差行（保留占位标签）
         for lbl in self._elev_lines:
             self._layout.removeWidget(lbl)
             lbl.deleteLater()
@@ -237,8 +245,7 @@ class Overlay(QWidget):
         else:
             self._elev_title.hide()
 
-        if not self._fixed_size:
-            self.adjustSize()
+        self.adjustSize()  # 数据变少即回缩，不保留旧的大尺寸
         self.show()
         self.raise_()
         self.controls.start(seconds)

@@ -12,8 +12,8 @@ DEFAULTS: Dict = {
     "font_size": 26,
     "elevation_enabled": False,               # 是否考虑高低差（默认不考虑）
     "elevation_levels": [10, 30, 50, 100],    # 高低差档位（米），可自定义数量与数值
-    "overlay_width": 0,                       # 结果页宽度，0=按内容自适应；被调整后自动保存
-    "overlay_height": 0,                      # 结果页高度，0=按内容自适应
+    "overlay_scale": 1.0,                     # 结果页字号缩放系数（0.4~2.0），窗口随内容自适应
+    "close_action": "minimize",               # 点 X：minimize=最小化到托盘 / quit=退出程序
 }
 POSITIONS = ("top_left", "top_right", "bottom_left", "bottom_right")
 
