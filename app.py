@@ -58,6 +58,7 @@ CALIBRATION_TEXT = """<h3>使用前必读：游戏设置</h3>
 <li>按快捷键（默认 <b>Ctrl+F</b>）开启测距模式</li>
 <li>左键点击目标点，两挡距离立即显示在屏幕边，按迫击炮需要取用</li>
 <li>多次点击只保留最新；关闭模式不影响已显示结果的停留时间</li>
+<li>结果页下方控制条显示剩余秒数倒计时，可随时点 × 主动关闭，或拖右下角手柄调整结果页大小（自动保存，下次沿用）</li>
 </ol>
 <h3>相关项目</h3>
 <p>需要<b>在具体地图上任意标点测距</b>或查看资源分布（车辆、密室、复活基站等），请访问 <a href='https://github.com/ziphow/pubg-map-toolkit'>ziphow/pubg-map-toolkit</a>。它是网页版、功能更全，但需在网页与游戏间来回切换；本工具专注游戏内即时迫击炮测距，无需切屏。</p>
@@ -143,7 +144,7 @@ class SettingsWindow(QWidget):
         apply_btn.clicked.connect(self._apply)
         layout.addWidget(apply_btn)
 
-        tip = QLabel("提示：按快捷键可随时开关测距模式；关闭窗口不会退出程序，程序常驻托盘。")
+        tip = QLabel("提示：程序启动即显示本窗口；按快捷键可随时开关测距模式；关闭本窗口不会退出程序，程序常驻托盘。结果页下方控制条显示倒计时、可主动关闭或用右下角手柄调整大小（自动保存）。")
         tip.setWordWrap(True)
         layout.addWidget(tip)
         return page
@@ -197,7 +198,7 @@ class App:
         if self.geo is None:
             raise RuntimeError("未检测到显示器")
 
-        self.overlay = Overlay(self.cfg, self.geo)
+        self.overlay = Overlay(self.cfg, self.geo, on_save=config.save)
         self.bridge = Bridge()
         self.bridge.clicked.connect(self.on_click)
         self.bridge.mode_changed.connect(self.on_mode)
@@ -312,13 +313,15 @@ class App:
     def quit(self):
         self.mouse_listener.stop()
         self.key_listener.stop()
+        self.overlay.clear_result()
         self.tray.hide()
         self.qt.quit()
 
     def run(self):
         self.mouse_listener.start()
         self.key_listener.start()
-        self.bridge.notify.emit("已启动，双击托盘图标打开设置，按快捷键开启测距")
+        self.show_window()  # 双击运行时默认打开设置窗口
+        self.bridge.notify.emit("已启动，按快捷键开启测距；关闭窗口不会退出，程序常驻托盘")
         sys.exit(self.qt.exec())
 
 

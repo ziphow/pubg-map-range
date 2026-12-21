@@ -91,3 +91,47 @@ def test_settings_window_creation_no_crash(qapp, monkeypatch):
     assert win.elev_check.isChecked() is False  # 默认关闭
     assert win.elev_edit.text() == "10,30,50,100"
     win.close()
+
+
+def test_controlbar_countdown_and_active_close(qapp):
+    """控制条显示剩余时间倒计时；点关闭后结果页与控制条立即隐藏。"""
+    ov = Overlay(dict(config.DEFAULTS), qapp.primaryScreen().geometry())
+    ov.show_distances(400, 800, 5.0)
+    assert ov.isVisible()
+    assert ov.controls.isVisible()
+    assert "剩余" in ov.controls._label.text()
+    ov.controls._deadline = __import__("time").monotonic() + 0.2
+    ov.controls.close_result()
+    assert not ov.isVisible()
+    assert not ov.controls.isVisible()
+    ov.close()
+    ov.controls.close()
+
+
+def test_overlay_size_persists_via_callback(qapp):
+    """手柄调整尺寸后写回 cfg 并触发保存回调。"""
+    cfg = dict(config.DEFAULTS)
+    saved = {}
+    ov = Overlay(cfg, qapp.primaryScreen().geometry(), on_save=lambda c: saved.update(c))
+    ov.set_user_size(480, 360)
+    assert cfg["overlay_width"] == 480 and cfg["overlay_height"] == 360
+    ov.save_size()
+    assert saved["overlay_width"] == 480 and saved["overlay_height"] == 360
+    ov.close()
+    ov.controls.close()
+
+
+def test_overlay_uses_saved_size(qapp):
+    """带保存尺寸的 cfg 构造后应使用该尺寸，不再自适应。"""
+    cfg = dict(config.DEFAULTS)
+    cfg["overlay_width"] = 444
+    cfg["overlay_height"] = 333
+    ov = Overlay(cfg, qapp.primaryScreen().geometry())
+    assert ov.width() == 444 and ov.height() == 333
+    ov.close()
+    ov.controls.close()
+
+
+def test_default_config_has_overlay_size_fields():
+    assert config.DEFAULTS["overlay_width"] == 0
+    assert config.DEFAULTS["overlay_height"] == 0
