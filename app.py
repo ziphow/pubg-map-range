@@ -123,9 +123,9 @@ class SettingsWindow(QWidget):
         f3 = QFormLayout(grp3)
         from PyQt6.QtWidgets import QCheckBox
         self.elev_check = QCheckBox("考虑高低差（默认关闭）")
-        self.elev_check.setChecked(bool(self.cfg.get("elevation_enabled", False)))
+        self.elev_check.setChecked(bool(self.app.cfg.get("elevation_enabled", False)))
         f3.addRow(self.elev_check)
-        self.elev_edit = QLineEdit(",".join(str(x) for x in self.cfg.get("elevation_levels", mortar.DEFAULT_HEIGHTS)))
+        self.elev_edit = QLineEdit(",".join(str(x) for x in self.app.cfg.get("elevation_levels", mortar.DEFAULT_HEIGHTS)))
         self.elev_edit.setPlaceholderText("如 10,30,50,100（米），逗号分隔，数量不限")
         f3.addRow("高低差档位：", self.elev_edit)
         elev_tip = QLabel("每档给出「目标更高 / 目标更低」两个迫击炮设置值，精确到 1 米。目标高→设远一点，目标低→设近一点。")

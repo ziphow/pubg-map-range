@@ -69,3 +69,25 @@ def test_overlay_no_elevation_when_disabled(qapp):
     assert not ov._elev_title.isVisible()
     assert len(ov._elev_lines) == 0
     ov.close()
+
+
+def test_settings_window_creation_no_crash(qapp, monkeypatch):
+    """回归：SettingsWindow 必须能构造，不能因 self.cfg 误用崩溃。"""
+    import app as appmod
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = dict(config.DEFAULTS)
+            self.mode = False
+            self.geo = qapp.primaryScreen().geometry()
+            self.overlay = Overlay(self.cfg, self.geo)
+        def tray_icon(self):
+            return appmod.App.tray_icon()
+        def apply_hotkey(self, mods, key):
+            pass
+
+    stub = StubApp()
+    win = appmod.SettingsWindow(stub)
+    assert win.elev_check.isChecked() is False  # 默认关闭
+    assert win.elev_edit.text() == "10,30,50,100"
+    win.close()
