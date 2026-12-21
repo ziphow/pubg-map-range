@@ -24,6 +24,31 @@ def config_path() -> str:
     return os.path.join(base, "config.json")
 
 
+def _sanitize(cfg: Dict) -> Dict:
+    """修正配置里的非法值（如被写坏的 overlay_pos），避免启动后位置异常。"""
+    pos = cfg.get("overlay_pos")
+    ok = isinstance(pos, (list, tuple)) and len(pos) == 2
+    if ok:
+        try:
+            cfg["overlay_pos"] = [int(pos[0]), int(pos[1])]
+        except (TypeError, ValueError):
+            ok = False
+    if not ok:
+        cfg["overlay_pos"] = []
+    try:
+        cfg["display_seconds"] = float(cfg.get("display_seconds", 5.0))
+    except (TypeError, ValueError):
+        cfg["display_seconds"] = 5.0
+    try:
+        cfg["overlay_scale"] = float(cfg.get("overlay_scale", 1.0))
+    except (TypeError, ValueError):
+        cfg["overlay_scale"] = 1.0
+    levels = cfg.get("elevation_levels")
+    if not isinstance(levels, (list, tuple)) or not levels:
+        cfg["elevation_levels"] = list(DEFAULTS["elevation_levels"])
+    return cfg
+
+
 def load() -> Dict:
     cfg = dict(DEFAULTS)
     path = config_path()
@@ -31,17 +56,22 @@ def load() -> Dict:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            for k in DEFAULTS:
-                if k in data:
-                    cfg[k] = data[k]
+            if isinstance(data, dict):
+                for k in DEFAULTS:
+                    if k in data:
+                        cfg[k] = data[k]
         except (OSError, ValueError):
             pass
-    return cfg
+    return _sanitize(cfg)
 
 
 def save(cfg: Dict) -> None:
-    with open(config_path(), "w", encoding="utf-8") as f:
+    """原子写入：先写临时文件再替换，避免半写导致配置损坏。"""
+    path = config_path()
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
 
 
 def parse_hotkey(combo: str):

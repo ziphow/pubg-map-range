@@ -366,3 +366,64 @@ def test_close_event_with_unsaved_cancel_keeps_window(qapp, monkeypatch):
     assert stub.quit_called is True
     win.close()
     stub.overlay.close(); stub.overlay.controls.close()
+
+
+def test_overlay_pos_never_escapes_screen(qapp):
+    """拖动/保存的位置必须始终夹在屏幕内（含窗口宽高），异常值不导致错位。"""
+    import mortar
+    geo = qapp.primaryScreen().geometry()
+    cfg = dict(config.DEFAULTS)
+    ov = Overlay(cfg, geo)
+
+    # 1) 拖到屏幕外 -> 必须被钳位回屏幕内
+    ov.move_to(geo.x() - 500, geo.y() - 500)
+    assert ov.x() >= geo.x() and ov.y() >= geo.y()
+    ov.move_to(geo.x() + geo.width() + 500, geo.y() + geo.height() + 500)
+    assert ov.x() + ov.width() <= geo.x() + geo.width()
+    assert ov.y() + ov.height() <= geo.y() + geo.height()
+
+    # 2) 内容变高后（开高低差），窗口不得溢出屏幕底部
+    ov.show_distances(400, 800, 5.0, mortar.calc_adjustments(400, [10, 30, 50, 100]))
+    assert ov.y() + ov.height() <= geo.y() + geo.height()
+    ov.close(); ov.controls.close()
+
+
+def test_overlay_bad_saved_pos_recovers(qapp):
+    """config 里被污染的 overlay_pos（越界/非数字/错误长度）必须回退到角位。"""
+    geo = qapp.primaryScreen().geometry()
+    for bad in ([99999, 99999], [-99999, -99999], [10, 10],
+                ["a", "b"], [1], None):
+        cfg = dict(config.DEFAULTS)
+        cfg["overlay_pos"] = bad
+        ov = Overlay(cfg, geo)
+        if isinstance(bad, (list, tuple)) and len(bad) == 2:
+            x, y = ov.x(), ov.y()
+            assert geo.x() <= x <= geo.x() + geo.width(), f"bad x for {bad}"
+            assert geo.y() <= y <= geo.y() + geo.height(), f"bad y for {bad}"
+        else:
+            # 回退角位：必须仍在屏幕内
+            assert geo.x() <= ov.x() <= geo.x() + geo.width()
+            assert geo.y() <= ov.y() <= geo.y() + geo.height()
+        ov.close(); ov.controls.close()
+
+
+def test_overlay_edge_cases_after_scale_and_elevation(qapp):
+    """贴屏幕边后：放大字号/开启高低差不得把窗口或控制条挤出屏幕。"""
+    import mortar
+    geo = qapp.primaryScreen().geometry()
+    ov = Overlay(dict(config.DEFAULTS), geo)
+    ov.show_distances(400, 800, 5.0, None)
+    # 拖到右下角
+    ov.move_to(geo.x() + geo.width(), geo.y() + geo.height())
+    # 放大字号
+    ov.set_scale(1.6)
+    assert ov.x() + ov.width() <= geo.x() + geo.width()
+    assert ov.y() + ov.height() <= geo.y() + geo.height()
+    # 开高低差（内容变高）
+    ov.show_distances(400, 800, 5.0, mortar.calc_adjustments(400, [10, 30, 50, 100]))
+    assert ov.y() + ov.height() <= geo.y() + geo.height()
+    # 控制条必须在屏幕内
+    bar = ov.controls
+    assert bar.x() >= geo.x() and bar.x() + bar.width() <= geo.x() + geo.width()
+    assert bar.y() >= geo.y() and bar.y() + bar.height() <= geo.y() + geo.height()
+    ov.close(); bar.close()

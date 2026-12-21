@@ -45,3 +45,41 @@ def test_multi_monitor_uses_clicked_screen_center():
     base = (sx + sw / 2, sy + sh / 2)
     res = core.calc_all_distances((sx + sw, sy + sh / 2), base, (sw, sh))
     assert abs(res[0]["meters"] - 400) < 1e-9
+
+
+def test_config_sanitize_bad_overlay_pos(tmp_path, monkeypatch):
+    """配置被写坏时（overlay_pos 非法），load 必须清洗为安全默认值。"""
+    import json
+    import config as cfgmod
+
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({
+        "overlay_pos": ["a", "b"],
+        "display_seconds": "xx",
+        "overlay_scale": None,
+        "elevation_levels": "notalist",
+    }), encoding="utf-8")
+    monkeypatch.setattr(cfgmod, "config_path", lambda: str(p))
+    cfg = cfgmod.load()
+    assert cfg["overlay_pos"] == []
+    assert cfg["display_seconds"] == 5.0
+    assert cfg["overlay_scale"] == 1.0
+    assert cfg["elevation_levels"] == [10, 30, 50, 100]
+
+    p.write_text(json.dumps({"overlay_pos": [100, 200]}), encoding="utf-8")
+    cfg = cfgmod.load()
+    assert cfg["overlay_pos"] == [100, 200]
+
+
+def test_config_save_is_atomic(tmp_path, monkeypatch):
+    """保存后不应留下 .tmp 临时文件，且内容可被完整读回。"""
+    import json
+    import config as cfgmod
+
+    p = tmp_path / "config.json"
+    monkeypatch.setattr(cfgmod, "config_path", lambda: str(p))
+    cfgmod.save({"overlay_pos": [5, 6], "hotkey": "alt+g"})
+    assert p.exists()
+    assert not (tmp_path / "config.json.tmp").exists()
+    data = json.loads(p.read_text(encoding="utf-8"))
+    assert data["overlay_pos"] == [5, 6]

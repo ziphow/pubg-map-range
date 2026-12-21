@@ -225,15 +225,29 @@ class Overlay(QWidget):
         self._apply_font()
         self.adjustSize()
         self.cfg["overlay_scale"] = self._scale
-        self._place_controls()
+        self._keep_on_screen()
 
     def save_size(self):
         """拖动结束后持久化缩放系数，下次启动沿用。"""
         if self._on_save:
             self._on_save(self.cfg)
 
+    def _screen_geo(self):
+        """当前窗口所在屏幕的几何；离屏时退回主屏。"""
+        screen = QGuiApplication.screenAt(self.pos()) or QGuiApplication.primaryScreen()
+        return screen.geometry() if screen else None
+
+    def _clamp_xy(self, x, y, geo):
+        """把窗口左上角钳进屏幕内（含窗口宽高），并强制窗口至少部分可见。"""
+        if geo is None or self.width() <= 0 or self.height() <= 0:
+            return int(x), int(y)
+        x = max(geo.x(), min(int(x), geo.x() + geo.width() - self.width()))
+        y = max(geo.y(), min(int(y), geo.y() + geo.height() - self.height()))
+        return x, y
+
     def move_to(self, x: int, y: int):
-        """移动到指定全局坐标（拖动时实时更新，位置写回配置）。"""
+        """移动到指定全局坐标（拖动时实时更新），始终钳在屏幕内并写回配置。"""
+        x, y = self._clamp_xy(x, y, self._screen_geo())
         self.move(int(x), int(y))
         self.cfg["overlay_pos"] = [int(self.x()), int(self.y())]
         self._place_controls()
@@ -243,24 +257,47 @@ class Overlay(QWidget):
         if self._on_save:
             self._on_save(self.cfg)
 
+    @staticmethod
+    def _parse_saved_pos(saved):
+        """解析配置里的 overlay_pos；格式非法/非数字一律返回 None（回退角位）。"""
+        if not isinstance(saved, (list, tuple)) or len(saved) != 2:
+            return None
+        try:
+            return int(saved[0]), int(saved[1])
+        except (TypeError, ValueError):
+            return None
+
     def _place(self, geo):
         margin = 40
         self.adjustSize()
-        # 优先用用户拖动后的位置，其次按 position 角位
-        saved = self.cfg.get("overlay_pos") or []
-        x = y = None
-        if isinstance(saved, (list, tuple)) and len(saved) == 2:
-            x, y = int(saved[0]), int(saved[1])
-            # 屏幕变化导致越界时回退到角位
+        pos = self._parse_saved_pos(self.cfg.get("overlay_pos"))
+        if pos is not None:
+            x, y = pos
+            # 保存位置越界（屏幕变化/曾被拖出屏外）-> 回退到角位
             if geo is not None:
-                if x < geo.x() - 50 or x > geo.x() + geo.width() - 50 or \
-                   y < geo.y() - 50 or y > geo.y() + geo.height() - 50:
-                    x = y = None
-        if x is None:
-            pos = self.cfg.get("position", "top_right")
-            x = geo.x() + (geo.width() - self.width() - margin if "right" in pos else margin)
-            y = geo.y() + (geo.height() - self.height() - margin if "bottom" in pos else margin)
+                in_x = geo.x() - self.width() < x < geo.x() + geo.width()
+                in_y = geo.y() - self.height() < y < geo.y() + geo.height()
+                if not (in_x and in_y):
+                    pos = None
+        if pos is None:
+            corner = self.cfg.get("position", "top_right")
+            x = geo.x() + (geo.width() - self.width() - margin if "right" in corner else margin)
+            y = geo.y() + (geo.height() - self.height() - margin if "bottom" in corner else margin)
+        else:
+            x, y = pos
+        x, y = self._clamp_xy(x, y, geo)
         self.move(int(x), int(y))
+        self._place_controls()
+
+    def _keep_on_screen(self):
+        """内容尺寸变化（开高低差/改字号）后，重新把窗口钳回屏幕内并保存位置。"""
+        geo = self._screen_geo()
+        if geo is None:
+            return
+        x, y = self._clamp_xy(self.x(), self.y(), geo)
+        if (x, y) != (self.x(), self.y()):
+            self.move(int(x), int(y))
+            self.cfg["overlay_pos"] = [int(x), int(y)]
         self._place_controls()
 
     def _place_controls(self):
@@ -269,14 +306,17 @@ class Overlay(QWidget):
         h = bar.height()
         screen = QGuiApplication.screenAt(self.pos()) or QGuiApplication.primaryScreen()
         geo = screen.geometry() if screen else None
+        bw = max(self.width(), 200)
         y = self.y() + self.height() + 4
         if geo is not None and y + h > geo.y() + geo.height():
-            y = self.y() - h - 4
+            y = self.y() - h - 4  # 结果页贴底时翻到上方
+            if y < geo.y():
+                y = geo.y()  # 顶部也放不下时贴屏幕顶
         x = self.x()
         if geo is not None:
-            x = max(geo.x(), min(x, geo.x() + geo.width() - max(self.width(), 200)))
+            x = max(geo.x(), min(x, geo.x() + geo.width() - bw))
         bar.move(int(x), int(y))
-        bar.resize(max(self.width(), 200), h)
+        bar.resize(bw, h)
 
     def show_distances(self, meters_z4, meters_z3, seconds, adjustments: Optional[list] = None):
         """显示一次点击结果；内容多少决定窗口大小，始终贴合内容最小尺寸。"""
@@ -307,6 +347,7 @@ class Overlay(QWidget):
             self._elev_title.hide()
 
         self.adjustSize()  # 数据变少即回缩，不保留旧的大尺寸
+        self._keep_on_screen()  # 尺寸变化后重新钳位，防止贴边时溢出屏幕
         self.show()
         self.raise_()
         self.controls.start(seconds)
