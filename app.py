@@ -1,18 +1,22 @@
 """PUBG 地图测距桌面版。
 
 只读取全局鼠标坐标与屏幕尺寸，不捕获/识别任何屏幕内容。
-CTRL+F（可自定义）切换测距模式；模式内左键点击计算两挡距离并显示在屏幕边。
+快捷键（默认 Ctrl+F，可自定义）切换测距模式；模式内左键点击计算两挡距离并显示在屏幕边。
 """
 import sys
-import threading
 
 from pynput import keyboard, mouse
-from PyQt6.QtCore import QObject, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QGuiApplication, QIcon
-from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QSystemTrayIcon, QMessageBox
+from PyQt6.QtCore import QObject, QPoint, Qt, pyqtSignal
+from PyQt6.QtGui import QAction, QGuiApplication, QIcon, QPainter, QColor, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
+    QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+    QSystemTrayIcon, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
+)
 
 import config
 import core
+import hotkey
 from overlay import Overlay, primary_geometry
 
 
@@ -21,6 +25,125 @@ class Bridge(QObject):
     clicked = pyqtSignal(int, int)
     mode_changed = pyqtSignal(bool)
     notify = pyqtSignal(str)
+
+
+CALIBRATION_TEXT = """<h3>标定依据（8×8 地图）</h3>
+<p>淡白线每格 <b>100 m</b>，黑线每格 <b>1000 m</b>。</p>
+<table border='1' cellpadding='5' cellspacing='0'>
+<tr><th>挡位</th><th>全图宽</th><th>全图高</th><th>米/像素(1920×1200)</th></tr>
+<tr><td>四档（放大四次）</td><td>8格 = 800 m</td><td>5格 = 500 m</td><td>0.4167</td></tr>
+<tr><td>三档（放大三次）</td><td>16格 = 1600 m</td><td>10格 = 1000 m</td><td>0.8333</td></tr>
+</table>
+<h3>换算原理</h3>
+<p>距离 = 点击点到<b>屏幕中心</b>的像素距离，按 X/Y 两个方向各自比例尺换算后用勾股定理合成。</p>
+<p><b>与分辨率无关</b>：换算用相对比例，屏幕多大都按同一比例。X/Y 比例尺一致（16:10 画幅），所以直线距离准确。</p>
+<h3>操作步骤</h3>
+<ol>
+<li>游戏中按 <b>空格</b> 把自己置于地图中心</li>
+<li>按快捷键（默认 <b>Ctrl+F</b>）开启测距模式</li>
+<li>左键点击目标点，两挡距离立即显示在屏幕边</li>
+<li>多次点击只保留最新；关闭模式不影响已显示结果的停留时间</li>
+</ol>
+<h3>隐私与安全</h3>
+<p>本工具<b>只读取鼠标坐标与屏幕尺寸</b>，不截屏、不识别画面内容、不注入游戏进程、不修改内存。</p>
+<p>注意：全局鼠标钩子行为特征接近雷达类工具，BattlEye 存在误报可能，建议先在训练场验证，风险自负。</p>
+"""
+
+
+class SettingsWindow(QWidget):
+    """整合式设置窗口：地图/快捷键/停留时间/位置/标定说明。"""
+
+    def __init__(self, app: "App"):
+        super().__init__()
+        self.app = app
+        self.setWindowTitle("PUBG 地图测距工具")
+        self.setWindowIcon(app.tray_icon())
+        self.resize(560, 520)
+        self._build()
+
+    def _build(self):
+        tabs = QTabWidget()
+        tabs.addTab(self._tab_settings(), "测距设置")
+        tabs.addTab(self._tab_calibration(), "标定与使用说明")
+        layout = QVBoxLayout(self)
+        layout.addWidget(tabs)
+
+    def _tab_settings(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+
+        grp = QGroupBox("地图")
+        f = QFormLayout(grp)
+        self.map_combo = QComboBox()
+        self.map_combo.addItem("Erangel / Miramar · 8×8 km（已标定）", "8x8")
+        self.map_combo.addItem("Sanhok / Vikendi · 4×4 km（待标定）", "4x4")
+        self.map_combo.addItem("Karakin · 3×3 km（待标定）", "3x3")
+        self.map_combo.setCurrentIndex(0)
+        f.addRow("当前地图：", self.map_combo)
+        layout.addWidget(grp)
+
+        grp2 = QGroupBox("测距参数")
+        f2 = QFormLayout(grp2)
+        self.hotkey_edit = QLineEdit(self.app.cfg.get("hotkey", "ctrl+f"))
+        self.hotkey_edit.setPlaceholderText("如 ctrl+f / alt+g")
+        f2.addRow("快捷键：", self.hotkey_edit)
+        self.seconds_spin = QDoubleSpinBox()
+        self.seconds_spin.setRange(0.5, 60.0)
+        self.seconds_spin.setSingleStep(0.5)
+        self.seconds_spin.setValue(float(self.app.cfg.get("display_seconds", 5.0)))
+        self.seconds_spin.setSuffix(" 秒")
+        f2.addRow("距离停留：", self.seconds_spin)
+        self.pos_combo = QComboBox()
+        pos_items = [("右上", "top_right"), ("左上", "top_left"), ("右下", "bottom_right"), ("左下", "bottom_left")]
+        for label, key in pos_items:
+            self.pos_combo.addItem(label, key)
+        cur = self.app.cfg.get("position", "top_right")
+        self.pos_combo.setCurrentIndex([k for _, k in pos_items].index(cur) if cur in [k for _, k in pos_items] else 0)
+        f2.addRow("显示位置：", self.pos_combo)
+        layout.addWidget(grp2)
+
+        self.mode_btn = QPushButton("开启测距模式")
+        self.mode_btn.setCheckable(True)
+        self.mode_btn.setChecked(self.app.mode)
+        self.mode_btn.clicked.connect(self._toggle_mode)
+        layout.addWidget(self.mode_btn)
+
+        apply_btn = QPushButton("应用设置")
+        apply_btn.clicked.connect(self._apply)
+        layout.addWidget(apply_btn)
+
+        tip = QLabel("提示：按快捷键可随时开关测距模式；关闭窗口不会退出程序，程序常驻托盘。")
+        tip.setWordWrap(True)
+        layout.addWidget(tip)
+        return page
+
+    def _tab_calibration(self):
+        browser = QTextBrowser()
+        browser.setHtml(CALIBRATION_TEXT)
+        return browser
+
+    def _toggle_mode(self, checked: bool):
+        if self.app.mode != checked:
+            self.app.toggle_mode()
+
+    def sync_mode(self, active: bool):
+        self.mode_btn.setChecked(active)
+        self.mode_btn.setText("关闭测距模式" if active else "开启测距模式")
+
+    def _apply(self):
+        hk = self.hotkey_edit.text().strip().lower().replace(" ", "")
+        try:
+            mods, key = hotkey.parse_hotkey(hk)
+        except ValueError as exc:
+            QMessageBox.warning(self, "无效快捷键", str(exc))
+            return
+        self.app.cfg["hotkey"] = hk
+        self.app.cfg["display_seconds"] = self.seconds_spin.value()
+        self.app.cfg["position"] = self.pos_combo.currentData()
+        self.app.apply_hotkey(mods, key)
+        config.save(self.app.cfg)
+        self.app.overlay._place(self.app.geo)
+        QMessageBox.information(self, "已保存", "设置已保存并生效。")
 
 
 class App:
@@ -43,43 +166,41 @@ class App:
         self._hotkey_mods, self._hotkey_key = self._parse_hotkey_safe()
 
         self._build_tray()
+        self.window = SettingsWindow(self)
 
         self.mouse_listener = mouse.Listener(on_click=self.on_mouse_click)
         self.key_listener = keyboard.Listener(on_press=self.on_key_press, on_release=self.on_key_release)
 
     def _parse_hotkey_safe(self):
         try:
-            return config.parse_hotkey(self.cfg.get("hotkey", "ctrl+f"))
+            return hotkey.parse_hotkey(self.cfg.get("hotkey", "ctrl+f"))
         except ValueError:
             return {"ctrl"}, "f"
 
+    def apply_hotkey(self, mods, key):
+        self._hotkey_mods, self._hotkey_key = mods, key
+        self._mods_held.clear()
+
     def _build_tray(self):
-        icon = self._make_icon()
-        self.tray = QSystemTrayIcon(icon)
+        self.tray = QSystemTrayIcon(self.tray_icon())
         self.tray.setToolTip("PUBG 测距工具")
         menu = QMenu()
         self._mode_action = QAction("测距模式：关", menu)
         self._mode_action.setEnabled(False)
         menu.addAction(self._mode_action)
         menu.addSeparator()
-        menu.addAction("设置停留时间…", self.ask_seconds)
-        menu.addAction("设置快捷键…", self.ask_hotkey)
-        menu.addAction("显示位置…", self.ask_position)
-        menu.addSeparator()
-        menu.addAction("重新标定基准点说明", self.show_help)
+        menu.addAction("打开设置页面", self.show_window)
         menu.addSeparator()
         menu.addAction("退出", self.quit)
         self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
 
     @staticmethod
-    def _make_icon():
-        """生成一个简易像素图标，避免空图标在托盘不显示。"""
-        from PyQt6.QtGui import QPixmap, QPainter, QColor
+    def tray_icon():
         pix = QPixmap(32, 32)
         pix.fill(QColor(12, 20, 36))
         p = QPainter(pix)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(QColor(34, 211, 238))
         p.drawLine(6, 26, 26, 6)
         p.drawEllipse(4, 20, 8, 8)
@@ -87,36 +208,33 @@ class App:
         p.end()
         return QIcon(pix)
 
-    # ---- pynput 回调（后台线程，只发信号） ----
-    @staticmethod
-    def _norm_key(key):
-        if hasattr(key, "char") and key.char:
-            return key.char.lower()
-        name = getattr(key, "name", "") or str(key)
-        return name.lower().replace("key.", "")
+    def _on_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self.show_window()
 
+    def show_window(self):
+        self.window.show()
+        self.window.raise_()
+        self.window.activateWindow()
+
+    # ---- pynput 回调（后台线程，只发信号） ----
     def on_key_press(self, key):
-        text = self._norm_key(key)
-        if text == "ctrl":
-            self._mods_held.add("ctrl")
-        elif text == "alt":
-            self._mods_held.add("alt")
-        elif text == "shift":
-            self._mods_held.add("shift")
+        text = hotkey.normalize_key(key)
+        if text in ("ctrl", "alt", "shift"):
+            self._mods_held.add(text)
 
         if text == self._hotkey_key and self._mods_held >= self._hotkey_mods:
-            self.mode = not self.mode
+            self.toggle_mode()
             self._mods_held.clear()  # 防止长按连发
-            self.bridge.mode_changed.emit(self.mode)
 
     def on_key_release(self, key):
-        text = self._norm_key(key)
-        if text == "ctrl":
-            self._mods_held.discard("ctrl")
-        elif text == "alt":
-            self._mods_held.discard("alt")
-        elif text == "shift":
-            self._mods_held.discard("shift")
+        text = hotkey.normalize_key(key)
+        if text in ("ctrl", "alt", "shift"):
+            self._mods_held.discard(text)
+
+    def toggle_mode(self):
+        self.mode = not self.mode
+        self.bridge.mode_changed.emit(self.mode)
 
     def on_mouse_click(self, x, y, button, pressed):
         if pressed and button == mouse.Button.left and self.mode:
@@ -124,7 +242,7 @@ class App:
 
     # ---- Qt 主线程槽 ----
     def on_click(self, x, y):
-        screen = QGuiApplication.screenAt(self._qt_point(x, y)) or QGuiApplication.primaryScreen()
+        screen = QGuiApplication.screenAt(QPoint(int(x), int(y))) or QGuiApplication.primaryScreen()
         geo = screen.geometry()
         base = (geo.x() + geo.width() / 2, geo.y() + geo.height() / 2)
         results = core.calc_all_distances((x, y), base, (geo.width(), geo.height()))
@@ -134,63 +252,14 @@ class App:
             float(self.cfg.get("display_seconds", 5.0)),
         )
 
-    @staticmethod
-    def _qt_point(x, y):
-        from PyQt6.QtCore import QPoint
-        return QPoint(int(x), int(y))
-
     def on_mode(self, active: bool):
         self._mode_action.setText("测距模式：开" if active else "测距模式：关")
+        self.window.sync_mode(active)
         self.bridge.notify.emit("测距模式已开启，左键点击测距" if active else "测距模式已关闭")
         # 关闭模式不清除已显示的距离，停留计时由悬浮窗自行管理
 
     def on_notify(self, text):
         self.tray.showMessage("PUBG 测距", text, QSystemTrayIcon.MessageIcon.Information, 1500)
-
-    # ---- 托盘设置 ----
-    def ask_seconds(self):
-        value, ok = QInputDialog.getDouble(
-            None, "停留时间", "距离停留秒数：", float(self.cfg["display_seconds"]), 0.5, 60.0, 1
-        )
-        if ok:
-            self.cfg["display_seconds"] = value
-            config.save(self.cfg)
-
-    def ask_hotkey(self):
-        value, ok = QInputDialog.getText(None, "快捷键", "格式如 ctrl+f / alt+g：", text=self.cfg["hotkey"])
-        if not ok:
-            return
-        try:
-            mods, key = config.parse_hotkey(value)
-        except ValueError as exc:
-            QMessageBox.warning(None, "无效快捷键", str(exc))
-            return
-        self.cfg["hotkey"] = value.lower().replace(" ", "")
-        self._hotkey_mods, self._hotkey_key = mods, key
-        self._mods_held.clear()
-        config.save(self.cfg)
-
-    def ask_position(self):
-        from PyQt6.QtWidgets import QInputDialog as QID
-        items = ["右上", "左上", "右下", "左下"]
-        current = ["top_right", "top_left", "bottom_right", "bottom_left"].index(self.cfg["position"])
-        value, ok = QID.getItem(None, "显示位置", "屏幕边缘位置：", items, current=current, editable=False)
-        if ok:
-            keys = ["top_right", "top_left", "bottom_right", "bottom_left"]
-            self.cfg["position"] = keys[items.index(value)]
-            config.save(self.cfg)
-            self.overlay._place(self.geo)
-
-    def show_help(self):
-        QMessageBox.information(
-            None,
-            "使用说明",
-            "1. 游戏中按空格把自己置于地图中心\n"
-            "2. 按快捷键开启测距模式\n"
-            "3. 左键点击目标点，两挡距离显示在屏幕边\n"
-            "4. 多次点击只保留最新结果；关闭模式不影响已显示结果的停留时间\n\n"
-            "仅读取鼠标坐标与屏幕尺寸，不截屏、不识别画面。",
-        )
 
     def quit(self):
         self.mouse_listener.stop()
@@ -201,7 +270,7 @@ class App:
     def run(self):
         self.mouse_listener.start()
         self.key_listener.start()
-        self.bridge.notify.emit("已启动，按快捷键开启测距模式")
+        self.bridge.notify.emit("已启动，双击托盘图标打开设置，按快捷键开启测距")
         sys.exit(self.qt.exec())
 
 

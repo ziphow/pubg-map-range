@@ -9,7 +9,8 @@ if not exist ".venv\Scripts\python.exe" (
   if errorlevel 1 goto :err
 )
 
-echo Installing dependencies into .venv...
+echo Installing dependencies into .venv (using Tsinghua mirror)...
+set PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto :err
