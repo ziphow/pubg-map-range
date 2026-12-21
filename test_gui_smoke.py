@@ -427,3 +427,41 @@ def test_overlay_edge_cases_after_scale_and_elevation(qapp):
     assert bar.x() >= geo.x() and bar.x() + bar.width() <= geo.x() + geo.width()
     assert bar.y() >= geo.y() and bar.y() + bar.height() <= geo.y() + geo.height()
     ov.close(); bar.close()
+
+
+def test_on_click_physical_center_with_dpi_is_zero(qapp, monkeypatch):
+    """端到端：125% DPI 下点击物理屏幕中心，overlay 应显示 0 米。"""
+    import app as appmod
+
+    class FakeGeo:
+        def __init__(self, w, h):
+            self._w, self._h = w, h
+        def x(self): return 0
+        def y(self): return 0
+        def width(self): return self._w
+        def height(self): return self._h
+
+    class FakeScreen:
+        def devicePixelRatio(self): return 1.25
+        def geometry(self): return FakeGeo(1920 / 1.25, 1200 / 1.25)  # 逻辑 1536x960
+
+    fake = FakeScreen()
+    monkeypatch.setattr(appmod.QGuiApplication, "primaryScreen", staticmethod(lambda: fake))
+    monkeypatch.setattr(appmod.QGuiApplication, "screenAt", staticmethod(lambda p: fake))
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = dict(config.DEFAULTS)
+            self.geo = fake.geometry()
+            self.overlay = Overlay(self.cfg, self.geo)
+            self.captured = None
+        def apply_hotkey(self, mods, key): pass
+        def tray_icon(self): return appmod.App.tray_icon()
+
+    stub = StubApp()
+    # 直接复用 App.on_click 的实现逻辑（不构造完整 App 以免启动监听器）
+    appmod.App.on_click(stub, 960, 600)  # 物理中心
+    # overlay 的标签文字应为 0 m
+    assert stub.overlay._z4.text().strip() == "四档  0 m"
+    assert stub.overlay._z3.text().strip() == "三档  0 m"
+    stub.overlay.close(); stub.overlay.controls.close()

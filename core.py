@@ -33,6 +33,22 @@ def math_hypot(a: float, b: float) -> float:
     return (a * a + b * b) ** 0.5
 
 
+def physical_to_logical(point, dpr: float):
+    """把 pynput 的物理像素坐标换算为 Qt 逻辑坐标（同除以设备像素比）。
+
+    关键：pynput 给的是物理像素（如 1920×1200），而 Qt 的 screen.geometry()
+    在 DPI 缩放（如 125%）下返回逻辑坐标（1536×960）。若不换算，点击屏幕
+    正中心会算出 100~200 米的假距离。换算后点击点与基准点处于同一坐标系，
+    点正中心必然得到 0 米。
+    """
+    try:
+        ratio = float(dpr) if dpr and float(dpr) > 0 else 1.0
+    except (TypeError, ValueError):
+        ratio = 1.0
+    return (point[0] / ratio, point[1] / ratio)
+
+
+
 def calc_all_distances(
     point: Tuple[float, float],
     base: Tuple[float, float],

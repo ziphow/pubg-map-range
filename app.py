@@ -378,10 +378,16 @@ class App:
 
     # ---- Qt 主线程槽 ----
     def on_click(self, x, y):
-        screen = QGuiApplication.screenAt(QPoint(int(x), int(y))) or QGuiApplication.primaryScreen()
+        # pynput 给物理像素；screenAt 需要逻辑坐标，先用主屏 DPR 粗定位屏幕
+        primary = QGuiApplication.primaryScreen()
+        coarse = QPoint(int(x / (primary.devicePixelRatio() or 1.0)),
+                        int(y / (primary.devicePixelRatio() or 1.0)))
+        screen = QGuiApplication.screenAt(coarse) or primary
+        dpr = screen.devicePixelRatio() or 1.0
+        logical = core.physical_to_logical((x, y), dpr)  # 物理 -> 逻辑，与 geometry 同系
         geo = screen.geometry()
         base = (geo.x() + geo.width() / 2, geo.y() + geo.height() / 2)
-        results = core.calc_all_distances((x, y), base, (geo.width(), geo.height()))
+        results = core.calc_all_distances(logical, base, (geo.width(), geo.height()))
         horizontal = results[0]["meters"]  # 四档水平距离，用于迫击炮补偿基准
         adjustments = None
         if self.cfg.get("elevation_enabled", False):
