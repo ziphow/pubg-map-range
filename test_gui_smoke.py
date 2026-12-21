@@ -48,3 +48,24 @@ def test_overlay_hides_immediately_on_short_timer(qapp):
     ov.clear_result()
     assert not ov.isVisible()
     ov.close()
+
+
+def test_overlay_shows_elevation_adjustments(qapp):
+    import mortar
+    ov = Overlay(dict(config.DEFAULTS), qapp.primaryScreen().geometry())
+    adj = mortar.calc_adjustments(400, [10, 30, 50, 100])
+    ov.show_distances(400, 800, 0.3, adj)
+    assert "高低差" in ov._elev_title.text()
+    assert len(ov._elev_lines) == 4
+    assert "高" in ov._elev_lines[0].text() and "低" in ov._elev_lines[0].text()
+    ov.clear_result()
+    assert not ov.isVisible()
+    ov.close()
+
+
+def test_overlay_no_elevation_when_disabled(qapp):
+    ov = Overlay(dict(config.DEFAULTS), qapp.primaryScreen().geometry())
+    ov.show_distances(400, 800, 0.3, None)
+    assert not ov._elev_title.isVisible()
+    assert len(ov._elev_lines) == 0
+    ov.close()

@@ -10,6 +10,8 @@ DEFAULTS: Dict = {
     "position": "top_right",      # top_left / top_right / bottom_left / bottom_right
     "overlay_opacity": 0.9,
     "font_size": 26,
+    "elevation_enabled": False,               # 是否考虑高低差（默认不考虑）
+    "elevation_levels": [10, 30, 50, 100],    # 高低差档位（米），可自定义数量与数值
 }
 POSITIONS = ("top_left", "top_right", "bottom_left", "bottom_right")
 

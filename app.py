@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 import config
 import core
 import hotkey
+import mortar
 from overlay import Overlay, primary_geometry
 
 
@@ -32,9 +33,14 @@ CALIBRATION_TEXT = """<h3>使用前必读：游戏设置</h3>
 <h3>为什么只显示三档和四档？</h3>
 <ul>
 <li>第一、二档放大太小，按空格键经常<b>无法把自己置于地图中心</b>，基准点不可靠；</li>
-<li>本工具主要服务于<b>迫击炮</b>测距，迫击炮最远射程约 <b>700 米</b>；</li>
+<li>本工具主要服务于<b>迫击炮</b>测距，迫击炮射程 <b>121~700 米</b>，调节精度 1 米、游戏内不显示距离，需玩家自己估算；</li>
 <li>第一、二档下屏幕一小段距离就好几千米，对迫击炮测距没有意义。</li>
 </ul>
+<h3>迫击炮怎么用本工具的结果</h3>
+<p>进入射击模式后用<b>鼠标滚轮</b>设置炮击距离（1 米精度），<b>鼠标左右滑动</b>选方向。把工具显示的米数设为炮击距离即可。平地打平地时设置值 = 测得的水平距离。</p>
+<h3>高低差补偿（可选，默认关闭）</h3>
+<p>炮弹轨迹是<b>抛物线</b>，高低差会影响落点：<b>目标比自己高 → 要设得更远；目标比自己低 → 要设得更近</b>。开启后按目测高低差选对应档位（默认 ±10/30/50/100 米，可自定义数值和数量），每档给出「高 / 低」两个设置值，精确到 1 米。</p>
+<p>模型依据：斜抛运动 + 最大射程 700m（45°仰角），经社区实测（460m 水平 / 118m 高差 → 应设约 519m）验证。超出迫击炮能力时显示「超出」。</p>
 <h3>为什么可以这样测？</h3>
 <p>PUBG 地图缩放比例是<b>固定挡位</b>：无论滚轮怎么滚，只能在几个预设缩放间切换，不会停在任意比例。只要确定挡位，就能用该挡位固定的米/像素比例把鼠标点击距离换算成实际米数——这正是本工具<b>无需截屏、只靠鼠标坐标</b>即可测距的原因。</p>
 <h3>标定依据（8×8 地图）</h3>
@@ -113,6 +119,20 @@ class SettingsWindow(QWidget):
         f2.addRow("显示位置：", self.pos_combo)
         layout.addWidget(grp2)
 
+        grp3 = QGroupBox("迫击炮高低差补偿（可选）")
+        f3 = QFormLayout(grp3)
+        from PyQt6.QtWidgets import QCheckBox
+        self.elev_check = QCheckBox("考虑高低差（默认关闭）")
+        self.elev_check.setChecked(bool(self.cfg.get("elevation_enabled", False)))
+        f3.addRow(self.elev_check)
+        self.elev_edit = QLineEdit(",".join(str(x) for x in self.cfg.get("elevation_levels", mortar.DEFAULT_HEIGHTS)))
+        self.elev_edit.setPlaceholderText("如 10,30,50,100（米），逗号分隔，数量不限")
+        f3.addRow("高低差档位：", self.elev_edit)
+        elev_tip = QLabel("每档给出「目标更高 / 目标更低」两个迫击炮设置值，精确到 1 米。目标高→设远一点，目标低→设近一点。")
+        elev_tip.setWordWrap(True)
+        f3.addRow(elev_tip)
+        layout.addWidget(grp3)
+
         self.mode_btn = QPushButton("开启测距模式")
         self.mode_btn.setCheckable(True)
         self.mode_btn.setChecked(self.app.mode)
@@ -149,9 +169,19 @@ class SettingsWindow(QWidget):
         except ValueError as exc:
             QMessageBox.warning(self, "无效快捷键", str(exc))
             return
+        levels_text = self.elev_edit.text().strip()
+        try:
+            levels = [float(x.strip()) for x in levels_text.split(",") if x.strip()]
+            if not levels or len(levels) > 12 or any(x <= 0 for x in levels):
+                raise ValueError
+        except ValueError:
+            QMessageBox.warning(self, "无效档位", "高低差档位需为 1~12 个正数，用逗号分隔，如 10,30,50,100")
+            return
         self.app.cfg["hotkey"] = hk
         self.app.cfg["display_seconds"] = self.seconds_spin.value()
         self.app.cfg["position"] = self.pos_combo.currentData()
+        self.app.cfg["elevation_enabled"] = self.elev_check.isChecked()
+        self.app.cfg["elevation_levels"] = levels
         self.app.apply_hotkey(mods, key)
         config.save(self.app.cfg)
         self.app.overlay._place(self.app.geo)
@@ -258,10 +288,16 @@ class App:
         geo = screen.geometry()
         base = (geo.x() + geo.width() / 2, geo.y() + geo.height() / 2)
         results = core.calc_all_distances((x, y), base, (geo.width(), geo.height()))
+        horizontal = results[0]["meters"]  # 四档水平距离，用于迫击炮补偿基准
+        adjustments = None
+        if self.cfg.get("elevation_enabled", False):
+            levels = self.cfg.get("elevation_levels", mortar.DEFAULT_HEIGHTS)
+            adjustments = mortar.calc_adjustments(horizontal, levels)
         self.overlay.show_distances(
             results[0]["meters"],
             results[1]["meters"],
             float(self.cfg.get("display_seconds", 5.0)),
+            adjustments,
         )
 
     def on_mode(self, active: bool):
