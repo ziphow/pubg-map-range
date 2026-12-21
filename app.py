@@ -21,29 +21,29 @@ import hotkey
 import mortar
 from overlay import Overlay, primary_geometry
 
-# 暗色科技风主题（QSS），仅作用于设置窗口与通用控件；结果页有自己的独立样式，不受影响。
-DARK_QSS = """
-QWidget { background: #0f172a; color: #e2e8f0; font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 13px; }
-QTabWidget::pane { border: 1px solid #334155; border-radius: 8px; background: #111c30; margin-top: 4px; }
-QTabBar::tab { background: #1e293b; color: #94a3b8; padding: 8px 18px; border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 2px; }
-QTabBar::tab:selected { background: #22d3ee; color: #082f49; font-weight: 700; }
-QTabBar::tab:hover:!selected { color: #e2e8f0; }
-QGroupBox { border: 1px solid #334155; border-radius: 8px; margin-top: 12px; padding-top: 10px; font-weight: 700; color: #7dd3fc; }
+# 白色主题（QSS），仅作用于设置窗口与通用控件；结果页坚持透明背景，不受此主题影响。
+LIGHT_QSS = """
+QWidget { background: #ffffff; color: #1e293b; font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; font-size: 13px; }
+QTabWidget::pane { border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; margin-top: 4px; }
+QTabBar::tab { background: #f1f5f9; color: #64748b; padding: 8px 18px; border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 2px; }
+QTabBar::tab:selected { background: #2563eb; color: #ffffff; font-weight: 700; }
+QTabBar::tab:hover:!selected { color: #1e293b; }
+QGroupBox { border: 1px solid #e2e8f0; border-radius: 8px; margin-top: 12px; padding-top: 10px; font-weight: 700; color: #2563eb; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
-QLineEdit, QComboBox, QDoubleSpinBox { background: #1e293b; border: 1px solid #475569; border-radius: 5px; padding: 5px 8px; color: #e2e8f0; selection-background-color: #22d3ee; selection-color: #082f49; }
-QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus { border-color: #22d3ee; }
+QLineEdit, QComboBox, QDoubleSpinBox { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; padding: 5px 8px; color: #1e293b; selection-background-color: #2563eb; selection-color: #ffffff; }
+QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus { border-color: #2563eb; }
 QComboBox::drop-down { border: none; width: 20px; }
-QComboBox QAbstractItemView { background: #1e293b; color: #e2e8f0; border: 1px solid #475569; selection-background-color: #22d3ee; selection-color: #082f49; }
-QPushButton { background: #1e293b; border: 1px solid #475569; border-radius: 6px; padding: 7px 16px; color: #e2e8f0; }
-QPushButton:hover { background: #334155; border-color: #22d3ee; }
-QPushButton:checked { background: #22d3ee; color: #082f49; font-weight: 700; border-color: #22d3ee; }
+QComboBox QAbstractItemView { background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; selection-background-color: #2563eb; selection-color: #ffffff; }
+QPushButton { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 16px; color: #1e293b; }
+QPushButton:hover { background: #e2e8f0; border-color: #2563eb; }
+QPushButton:checked { background: #2563eb; color: #ffffff; font-weight: 700; border-color: #2563eb; }
 QCheckBox { spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #475569; border-radius: 3px; background: #1e293b; }
-QCheckBox::indicator:checked { background: #22d3ee; border-color: #22d3ee; }
-QTextBrowser { background: #111c30; border: 1px solid #334155; border-radius: 8px; padding: 8px; }
-QMenu { background: #1e293b; color: #e2e8f0; border: 1px solid #475569; }
-QMenu::item:selected { background: #22d3ee; color: #082f49; }
-QToolTip { background: #1e293b; color: #e2e8f0; border: 1px solid #475569; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #cbd5e1; border-radius: 3px; background: #ffffff; }
+QCheckBox::indicator:checked { background: #2563eb; border-color: #2563eb; }
+QTextBrowser { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; }
+QMenu { background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; }
+QMenu::item:selected { background: #2563eb; color: #ffffff; }
+QToolTip { background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; }
 """
 
 
@@ -86,7 +86,7 @@ CALIBRATION_TEXT = """<h3>使用前必读：游戏设置</h3>
 <li>多次点击只保留最新；关闭模式不影响已显示结果的停留时间</li>
 <li>结果页下方控制条显示剩余秒数倒计时，可随时点 × 主动关闭，或拖右下角手柄调整字号与窗口大小（自动保存，下次沿用）</li>
 <li>结果页始终贴合内容最小尺寸：开启高低差时自动变大、关闭时自动回缩</li>
-<li>设置窗口点 X 默认最小化到托盘；如需退出程序，在「测距设置」里把「点 X 时」改为「退出程序」</li>
+<li>关闭设置窗口时默认最小化到系统托盘；如需退出程序，请在「测距设置」中将「关闭窗口时」设为「退出程序」</li>
 </ol>
 <h3>相关项目</h3>
 <p>需要<b>在具体地图上任意标点测距</b>或查看资源分布（车辆、密室、复活基站等），请访问 <a href='https://github.com/ziphow/pubg-map-toolkit'>ziphow/pubg-map-toolkit</a>。它是网页版、功能更全，但需在网页与游戏间来回切换；本工具专注游戏内即时迫击炮测距，无需切屏。</p>
@@ -147,12 +147,12 @@ class SettingsWindow(QWidget):
         self.pos_combo.setCurrentIndex([k for _, k in pos_items].index(cur) if cur in [k for _, k in pos_items] else 0)
         f2.addRow("显示位置：", self.pos_combo)
         self.close_combo = QComboBox()
-        close_items = [("最小化到托盘（默认）", "minimize"), ("退出程序", "quit")]
+        close_items = [("最小化到系统托盘（默认）", "minimize"), ("退出程序", "quit")]
         for label, key in close_items:
             self.close_combo.addItem(label, key)
         cur_close = self.app.cfg.get("close_action", "minimize")
         self.close_combo.setCurrentIndex(1 if cur_close == "quit" else 0)
-        f2.addRow("点 X 时：", self.close_combo)
+        f2.addRow("关闭窗口时：", self.close_combo)
         layout.addWidget(grp2)
 
         grp3 = QGroupBox("迫击炮高低差补偿（可选）")
@@ -179,7 +179,7 @@ class SettingsWindow(QWidget):
         apply_btn.clicked.connect(self._apply)
         layout.addWidget(apply_btn)
 
-        tip = QLabel("提示：程序启动即显示本窗口；按快捷键可随时开关测距模式；关闭本窗口不会退出程序，程序常驻托盘。结果页下方控制条显示倒计时、可主动关闭或用右下角手柄调整大小（自动保存）。")
+        tip = QLabel("提示：程序启动即显示本窗口；按快捷键可随时开关测距模式；关闭本窗口不会退出程序，程序将在系统托盘中继续运行。结果页下方控制条显示倒计时，可主动关闭，或拖动右下角手柄调整大小（自动保存）。")
         tip.setWordWrap(True)
         layout.addWidget(tip)
         return page
@@ -199,7 +199,7 @@ class SettingsWindow(QWidget):
         self.mode_btn.setText("关闭测距模式" if active else "开启测距模式")
 
     def closeEvent(self, event):
-        """点 X：默认最小化到托盘（保留测距模式），可选真正退出程序。"""
+        """关闭窗口：默认最小化到系统托盘（保留测距模式），可选退出程序。"""
         if self.app.cfg.get("close_action", "minimize") == "quit":
             self.app.quit()
         else:
@@ -238,7 +238,7 @@ class App:
         self.cfg = config.load()
         self.qt = QApplication(sys.argv)
         self.qt.setQuitOnLastWindowClosed(False)
-        self.qt.setStyleSheet(DARK_QSS)
+        self.qt.setStyleSheet(LIGHT_QSS)
         self.geo = primary_geometry()
         if self.geo is None:
             raise RuntimeError("未检测到显示器")
@@ -358,7 +358,7 @@ class App:
         self.mouse_listener.start()
         self.key_listener.start()
         self.show_window()  # 双击运行时默认打开设置窗口
-        self.bridge.notify.emit("已启动，按快捷键开启测距；关闭窗口不会退出，程序常驻托盘")
+        self.bridge.notify.emit("程序已启动，按快捷键开启测距；关闭窗口不会退出程序，将在系统托盘中继续运行")
         sys.exit(self.qt.exec())
 
 

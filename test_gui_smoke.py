@@ -212,3 +212,20 @@ def test_settings_close_can_quit(qapp):
     win.close()
     stub.overlay.close()
     stub.overlay.controls.close()
+
+
+def test_overlay_background_transparent_with_text_shadow(qapp):
+    """结果页必须全透明（不遮挡游戏画面），文字带描边阴影保证可读。"""
+    ov = Overlay(dict(config.DEFAULTS), qapp.primaryScreen().geometry())
+    sheet = ov._card.styleSheet()
+    assert "background: transparent" in sheet
+    assert "rgba(8, 14, 26" not in sheet  # 旧深色半透明背景不得回归
+    # 三个固定标签均带图形阴影效果
+    for lbl in (ov._z4, ov._z3, ov._elev_title):
+        assert lbl.graphicsEffect() is not None
+    # 动态高低差标签也带阴影
+    import mortar
+    ov.show_distances(400, 800, 5.0, mortar.calc_adjustments(400, [10, 30]))
+    assert all(lbl.graphicsEffect() is not None for lbl in ov._elev_lines)
+    ov.close()
+    ov.controls.close()

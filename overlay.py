@@ -3,9 +3,10 @@ import time
 from typing import Callable, Dict, List, Optional
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtGui import QColor, QGuiApplication
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QPushButton,
+    QVBoxLayout, QWidget,
 )
 
 MIN_SCALE, MAX_SCALE = 0.4, 2.0
@@ -129,6 +130,10 @@ class Overlay(QWidget):
         self._elev_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._elev_lines: List[QLabel] = []
 
+        # 文字加黑色描边阴影：背景全透明后，亮色/暗色游戏画面上都能看清
+        for lbl in (self._z4, self._z3, self._elev_title):
+            self._apply_shadow(lbl)
+
         layout = QVBoxLayout(self._card)
         layout.setContentsMargins(18, 12, 18, 12)
         layout.setSpacing(4)
@@ -158,6 +163,15 @@ class Overlay(QWidget):
         self.hide()
 
     @staticmethod
+    def _apply_shadow(widget):
+        """文字黑色描边阴影，保证透明背景下任意画面都清晰可读。"""
+        eff = QGraphicsDropShadowEffect(widget)
+        eff.setColor(QColor(0, 0, 0, 240))
+        eff.setBlurRadius(6)
+        eff.setOffset(0, 0)
+        widget.setGraphicsEffect(eff)
+
+    @staticmethod
     def _clamp(value):
         try:
             return max(MIN_SCALE, min(MAX_SCALE, float(value)))
@@ -173,12 +187,12 @@ class Overlay(QWidget):
         small = max(7, round(13 * self._scale))
         elev = max(7, round(15 * self._scale))
         self._font_now = fs
+        # 结果页完全透明，不遮挡游戏画面；仅文字带描边阴影
         self._card.setStyleSheet(
-            "#card { background: rgba(8, 14, 26, 210); border: 1px solid rgba(120, 180, 220, 160);"
-            " border-radius: 10px; }"
-            f" QLabel {{ color: #e8f2ff; font-size: {fs}px; font-weight: 700; }}"
-            f" QLabel.small {{ color: #9fb4cf; font-size: {small}px; font-weight: 400; }}"
-            f" QLabel.elev {{ color: #fbbf24; font-size: {elev}px; font-weight: 600; }}"
+            "#card { background: transparent; border: none; }"
+            f" QLabel {{ color: #ffffff; font-size: {fs}px; font-weight: 700; }}"
+            f" QLabel.small {{ color: #dbeafe; font-size: {small}px; font-weight: 400; }}"
+            f" QLabel.elev {{ color: #fde047; font-size: {elev}px; font-weight: 600; }}"
         )
 
     def set_scale(self, scale):
@@ -240,6 +254,7 @@ class Overlay(QWidget):
                 lbl = QLabel(f"±{hg:g}m：高 {up_s}  /  低 {down_s}")
                 lbl.setObjectName("elev")
                 lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self._apply_shadow(lbl)
                 self._layout.addWidget(lbl)
                 self._elev_lines.append(lbl)
         else:
