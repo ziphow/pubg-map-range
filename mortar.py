@@ -9,11 +9,44 @@ tanβ = H/L，则迫击炮应设置的密位：
 判别式 < 0 表示超出迫击炮能力，返回 None。
 """
 import math
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 MAX_RANGE = 700.0          # 迫击炮最大平地射程（米）
 MIN_RANGE = 121.0          # 迫击炮最小射程（仅用于提示，不强制）
 DEFAULT_HEIGHTS = (10, 30, 50, 100)
+
+# 游戏内迫击炮可设置的全部距离档位（81 档，121~700m）。
+# 来源：社区实测刻度序列，开源工具 MortarAid4PUBG 的 PJP_SCALE。
+# 游戏调的是炮管仰角，距离读数按 sin(2θ) 映射，因此档位并非等距：
+# 近端约 12m/档，远端不足 1m/档；121 与 133 之间没有中间档。
+GUN_SCALE: Tuple[int, ...] = (
+    121, 133, 145, 157, 169, 181, 193, 204, 216, 228,
+    239, 250, 262, 273, 284, 295, 307, 317, 328, 339,
+    350, 360, 371, 381, 391, 401, 411, 421, 431, 440,
+    450, 459, 468, 477, 486, 495, 503, 512, 520, 528,
+    536, 544, 551, 559, 566, 573, 580, 587, 593, 600,
+    606, 612, 618, 624, 629, 634, 639, 644, 649, 653,
+    658, 662, 666, 669, 673, 676, 679, 682, 685, 687,
+    689, 691, 693, 695, 696, 697, 698, 699, 699, 700,
+    700,
+)
+
+
+def snap_to_scale(value) -> Optional[int]:
+    """把任意米数吸附到游戏里真正能设出来的最近档位。
+
+    超出射程时吸附到端点（121 或 700），因为那是游戏能设置的最近可攻击距离。
+    None / 非法输入原样返回 None，方便上层显示「超出」。
+    """
+    if value is None:
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v):
+        return None
+    return min(GUN_SCALE, key=lambda s: (abs(s - v), s))
 
 
 def adjusted_range(horizontal: float, height: float) -> Optional[int]:

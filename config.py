@@ -6,6 +6,9 @@ from typing import Dict
 
 DEFAULTS: Dict = {
     "hotkey": "ctrl+f",          # 开启/关闭测距模式
+    "measure_button": "right",   # 测距触发键：left / right / middle（默认右键）
+    "close_result_hotkey": "ctrl+g",  # 主动关闭测距结果的快捷键
+    "snap_to_scale": True,       # 显示值吸附到游戏迫击炮可设置档位（默认开启）
     "display_seconds": 5.0,       # 距离在屏幕上的停留时间（秒）
     "position": "top_right",      # top_left / top_right / bottom_left / bottom_right
     "overlay_opacity": 0.9,
@@ -26,6 +29,21 @@ def config_path() -> str:
 
 def _sanitize(cfg: Dict) -> Dict:
     """修正配置里的非法值（如被写坏的 overlay_pos），避免启动后位置异常。"""
+    # 测距键只允许三种鼠标键，写坏时回退默认右键
+    if cfg.get("measure_button") not in ("left", "right", "middle"):
+        cfg["measure_button"] = "right"
+    # 关闭结果快捷键必须是可解析的组合键
+    try:
+        parse_hotkey(cfg.get("close_result_hotkey", "ctrl+g"))
+    except (ValueError, AttributeError):
+        cfg["close_result_hotkey"] = "ctrl+g"
+    # 刻度对齐开关：兼容布尔、数字与常见字符串写法
+    snap = cfg.get("snap_to_scale", True)
+    if isinstance(snap, str):
+        cfg["snap_to_scale"] = snap.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        cfg["snap_to_scale"] = bool(snap)
+
     pos = cfg.get("overlay_pos")
     ok = isinstance(pos, (list, tuple)) and len(pos) == 2
     if ok:

@@ -1,7 +1,8 @@
 """PUBG 地图测距桌面版。
 
 只读取全局鼠标坐标与屏幕尺寸，不捕获/识别任何屏幕内容。
-快捷键（默认 Ctrl+F，可自定义）切换测距模式；模式内左键点击计算两挡距离并显示在屏幕边。
+快捷键（默认 Ctrl+F，可自定义）切换测距模式；模式内右键点击（可自定义）计算两挡距离并显示在屏幕边。
+Ctrl+G（可自定义）可随时关闭当前显示的结果。
 """
 import sys
 
@@ -9,7 +10,7 @@ from pynput import keyboard, mouse
 from PyQt6.QtCore import QObject, QPoint, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QGuiApplication, QIcon
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
     QSystemTrayIcon, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
@@ -52,6 +53,7 @@ class Bridge(QObject):
     clicked = pyqtSignal(int, int)
     mode_changed = pyqtSignal(bool)
     notify = pyqtSignal(str)
+    dismiss = pyqtSignal()  # 快捷键关闭当前测距结果（必须回主线程操作控件）
 
 
 CALIBRATION_TEXT = """<h3>使用前必读：游戏设置</h3>
@@ -59,11 +61,12 @@ CALIBRATION_TEXT = """<h3>使用前必读：游戏设置</h3>
 <h3>为什么只显示三档和四档？</h3>
 <ul>
 <li>第一、二档放大太小，按空格键经常<b>无法把自己置于地图中心</b>，基准点不可靠；</li>
-<li>本工具主要服务于<b>迫击炮</b>测距，迫击炮射程 <b>121~700 米</b>，调节精度 1 米、游戏内不显示距离，需玩家自己估算；</li>
+<li>本工具主要服务于<b>迫击炮</b>测距，迫击炮射程 <b>121~700 米</b>；游戏内滚轮调的是<b>炮管仰角</b>，距离读数并非逐米均匀变化（最小 121 米，滚一格就是 133 米）；</li>
 <li>第一、二档下屏幕一小段距离就好几千米，对迫击炮测距没有意义。</li>
 </ul>
 <h3>迫击炮怎么用本工具的结果</h3>
-<p>进入射击模式后用<b>鼠标滚轮</b>设置炮击距离（1 米精度），<b>鼠标左右滑动</b>选方向。把工具显示的米数设为炮击距离即可。平地打平地时设置值 = 测得的水平距离。</p>
+<p>进入射击模式后用<b>鼠标滚轮</b>设置炮击距离，<b>鼠标左右滑动</b>选方向。把工具显示的米数设为炮击距离即可。平地打平地时设置值 = 测得的水平距离。</p>
+<p><b>结果对齐游戏刻度（默认开启）：</b>游戏实际只能设出 81 个固定档位（121、133、145、157……700），近端每格约 12 米、远端不足 1 米，不是逐米连续可调。本工具默认把显示值吸附到最近档位，避免给出游戏里根本设不出来的数字；高低差补偿值同样会吸附。如需查看原始测距值（例如点地图中心校验 0 米），可在「测距设置」中关闭「结果对齐游戏刻度」。</p>
 <h3>高低差补偿（可选，默认关闭）</h3>
 <p>炮弹轨迹是<b>抛物线</b>，高低差会影响落点：<b>目标比自己高 → 要设得更远；目标比自己低 → 要设得更近</b>。开启后按目测高低差选对应档位（默认 ±10/30/50/100 米，可自定义数值和数量），每档给出「高 / 低」两个设置值，精确到 1 米。</p>
 <p>模型依据：斜抛运动 + 最大射程 700m（45°仰角），经社区实测（460m 水平 / 118m 高差 → 应设约 519m）验证。超出迫击炮能力时显示「超出」。</p>
@@ -81,9 +84,10 @@ CALIBRATION_TEXT = """<h3>使用前必读：游戏设置</h3>
 <ol>
 <li>游戏设置中把地图缩放灵敏度调到 <b>10</b></li>
 <li>游戏中按 <b>空格</b> 把自己置于地图中心</li>
-<li>按快捷键（默认 <b>Ctrl+F</b>）开启测距模式</li>
-<li>左键点击目标点，两挡距离立即显示在屏幕边，按迫击炮需要取用</li>
+<li>按快捷键（默认 <b>Ctrl+F</b>，可改）开启测距模式</li>
+<li><b>右键</b>点击目标点（测距键可改为左键/中键），两挡距离立即显示在屏幕边，按迫击炮需要取用</li>
 <li>多次点击只保留最新；关闭模式不影响已显示结果的停留时间</li>
+<li>按快捷键（默认 <b>Ctrl+G</b>，可改）可随时关闭当前结果，效果同控制条上的 ×</li>
 <li>结果页下方控制条显示剩余秒数倒计时，可随时点 × 主动关闭；拖动 ✥ 可移动结果页位置，拖动 ◢ 可调整字号与窗口大小（均自动保存，下次沿用）</li>
 <li>结果页始终贴合内容最小尺寸：开启高低差时自动变大、关闭时自动回缩；结果为透明背景 + 描边文字，不遮挡游戏画面</li>
 <li>关闭设置窗口时默认最小化到系统托盘；如需退出程序，可点「退出程序」按钮，或在「测距设置」中将「关闭窗口时」设为「退出程序」</li>
@@ -133,7 +137,27 @@ class SettingsWindow(QWidget):
         f2 = QFormLayout(grp2)
         self.hotkey_edit = QLineEdit(self.app.cfg.get("hotkey", "ctrl+f"))
         self.hotkey_edit.setPlaceholderText("如 ctrl+f / alt+g")
-        f2.addRow("快捷键：", self.hotkey_edit)
+        f2.addRow("开关测距：", self.hotkey_edit)
+
+        self.button_combo = QComboBox()
+        for label, key in (("右键（默认）", "right"), ("左键", "left"), ("中键", "middle")):
+            self.button_combo.addItem(label, key)
+        btn_keys = ("right", "left", "middle")
+        cur_btn = self.app.cfg.get("measure_button", "right")
+        self.button_combo.setCurrentIndex(btn_keys.index(cur_btn) if cur_btn in btn_keys else 0)
+        f2.addRow("测距键：", self.button_combo)
+
+        self.close_edit = QLineEdit(self.app.cfg.get("close_result_hotkey", "ctrl+g"))
+        self.close_edit.setPlaceholderText("如 ctrl+g / alt+c")
+        f2.addRow("关闭结果：", self.close_edit)
+
+        self.snap_check = QCheckBox("结果对齐游戏刻度（默认开启）")
+        self.snap_check.setChecked(bool(self.app.cfg.get("snap_to_scale", True)))
+        self.snap_check.setToolTip(
+            "开启后显示迫击炮可设置的最近档位；关闭则显示原始测距值（如点中心 0 米）"
+        )
+        f2.addRow(self.snap_check)
+
         self.seconds_spin = QDoubleSpinBox()
         self.seconds_spin.setRange(0.5, 60.0)
         self.seconds_spin.setSingleStep(0.5)
@@ -158,7 +182,6 @@ class SettingsWindow(QWidget):
 
         grp3 = QGroupBox("迫击炮高低差补偿（可选）")
         f3 = QFormLayout(grp3)
-        from PyQt6.QtWidgets import QCheckBox
         self.elev_check = QCheckBox("考虑高低差（默认关闭）")
         self.elev_check.setChecked(bool(self.app.cfg.get("elevation_enabled", False)))
         f3.addRow(self.elev_check)
@@ -229,8 +252,10 @@ class SettingsWindow(QWidget):
 
     def _apply(self):
         hk = self.hotkey_edit.text().strip().lower().replace(" ", "")
+        close_hk = self.close_edit.text().strip().lower().replace(" ", "")
         try:
             mods, key = hotkey.parse_hotkey(hk)
+            close_mods, close_key = hotkey.parse_hotkey(close_hk)
         except ValueError as exc:
             QMessageBox.warning(self, "无效快捷键", str(exc))
             return
@@ -243,12 +268,18 @@ class SettingsWindow(QWidget):
             QMessageBox.warning(self, "无效档位", "高低差档位需为 1~12 个正数，用逗号分隔，如 10,30,50,100")
             return
         self.app.cfg["hotkey"] = hk
+        self.app.cfg["measure_button"] = self.button_combo.currentData()
+        self.app.cfg["close_result_hotkey"] = close_hk
+        self.app.cfg["snap_to_scale"] = self.snap_check.isChecked()
         self.app.cfg["display_seconds"] = self.seconds_spin.value()
         self.app.cfg["position"] = self.pos_combo.currentData()
         self.app.cfg["close_action"] = self.close_combo.currentData()
         self.app.cfg["elevation_enabled"] = self.elev_check.isChecked()
         self.app.cfg["elevation_levels"] = levels
-        self.app.apply_hotkey(mods, key)
+        try:
+            self.app.apply_hotkey(mods, key, close_mods, close_key)
+        except TypeError:  # 兼容旧接口与测试桩
+            self.app.apply_hotkey(mods, key)
         config.save(self.app.cfg)
         self.app.overlay._place(self.app.geo)
         QMessageBox.information(self, "已保存", "设置已保存并生效。")
@@ -257,6 +288,7 @@ class SettingsWindow(QWidget):
         """检查表单当前值是否与已保存配置不同。"""
         cfg = self.app.cfg
         hk = self.hotkey_edit.text().strip().lower().replace(" ", "")
+        close_hk = self.close_edit.text().strip().lower().replace(" ", "")
         pos = self.pos_combo.currentData()
         try:
             levels = [float(x.strip()) for x in self.elev_edit.text().strip().split(",") if x.strip()]
@@ -264,6 +296,9 @@ class SettingsWindow(QWidget):
             return True  # 无法解析的输入视为未保存修改
         return (
             hk != cfg.get("hotkey", "ctrl+f")
+            or close_hk != cfg.get("close_result_hotkey", "ctrl+g")
+            or self.button_combo.currentData() != cfg.get("measure_button", "right")
+            or self.snap_check.isChecked() != bool(cfg.get("snap_to_scale", True))
             or abs(self.seconds_spin.value() - float(cfg.get("display_seconds", 5.0))) > 1e-6
             or pos != cfg.get("position", "top_right")
             or self.close_combo.currentData() != cfg.get("close_action", "minimize")
@@ -304,10 +339,12 @@ class App:
         self.bridge.clicked.connect(self.on_click)
         self.bridge.mode_changed.connect(self.on_mode)
         self.bridge.notify.connect(self.on_notify)
+        self.bridge.dismiss.connect(self._dismiss_result)
 
         self.mode = False
         self._mods_held = set()
-        self._hotkey_mods, self._hotkey_key = self._parse_hotkey_safe()
+        (self._hotkey_mods, self._hotkey_key,
+         self._close_mods, self._close_key) = self._parse_hotkeys()
 
         self._build_tray()
         self.window = SettingsWindow(self)
@@ -315,15 +352,28 @@ class App:
         self.mouse_listener = mouse.Listener(on_click=self.on_mouse_click)
         self.key_listener = keyboard.Listener(on_press=self.on_key_press, on_release=self.on_key_release)
 
-    def _parse_hotkey_safe(self):
-        try:
-            return hotkey.parse_hotkey(self.cfg.get("hotkey", "ctrl+f"))
-        except ValueError:
-            return {"ctrl"}, "f"
+    def _parse_hotkeys(self):
+        """解析两个可配置快捷键；坏配置分别回退到各自默认值。"""
 
-    def apply_hotkey(self, mods, key):
+        def parse(field, default):
+            try:
+                return hotkey.parse_hotkey(self.cfg.get(field, default))
+            except (ValueError, AttributeError):
+                return hotkey.parse_hotkey(default)
+
+        mods, key = parse("hotkey", "ctrl+f")
+        close_mods, close_key = parse("close_result_hotkey", "ctrl+g")
+        return mods, key, close_mods, close_key
+
+    def apply_hotkey(self, mods, key, close_mods=None, close_key=None):
         self._hotkey_mods, self._hotkey_key = mods, key
+        if close_mods is not None and close_key is not None:
+            self._close_mods, self._close_key = close_mods, close_key
         self._mods_held.clear()
+
+    def _dismiss_result(self):
+        """关闭当前结果页（由快捷键触发，已回到 Qt 主线程）。"""
+        self.overlay.clear_result()
 
     def _build_tray(self):
         self.tray = QSystemTrayIcon(self.tray_icon())
@@ -359,6 +409,12 @@ class App:
         if text in ("ctrl", "alt", "shift"):
             self._mods_held.add(text)
 
+        # 关闭结果的快捷键随时生效，不依赖测距模式是否开启
+        if text == self._close_key and self._mods_held >= self._close_mods:
+            self.bridge.dismiss.emit()
+            self._mods_held.clear()  # 防止长按连发
+            return
+
         if text == self._hotkey_key and self._mods_held >= self._hotkey_mods:
             self.toggle_mode()
             self._mods_held.clear()  # 防止长按连发
@@ -373,7 +429,15 @@ class App:
         self.bridge.mode_changed.emit(self.mode)
 
     def on_mouse_click(self, x, y, button, pressed):
-        if pressed and button == mouse.Button.left and self.mode:
+        if not pressed or not self.mode:
+            return
+        buttons = {
+            "left": mouse.Button.left,
+            "right": mouse.Button.right,
+            "middle": mouse.Button.middle,
+        }
+        target = buttons.get(self.cfg.get("measure_button", "right"), mouse.Button.right)
+        if button == target:
             self.bridge.clicked.emit(int(x), int(y))
 
     # ---- Qt 主线程槽 ----
@@ -393,9 +457,25 @@ class App:
         if self.cfg.get("elevation_enabled", False):
             levels = self.cfg.get("elevation_levels", mortar.DEFAULT_HEIGHTS)
             adjustments = mortar.calc_adjustments(horizontal, levels)
+
+        # 默认把结果吸附到游戏迫击炮真正能设置的档位；可在设置里关闭看原始测距值
+        snap = bool(self.cfg.get("snap_to_scale", True))
+        if snap:
+            adjustments = [
+                {
+                    "height": a["height"],
+                    "up": mortar.snap_to_scale(a["up"]),
+                    "down": mortar.snap_to_scale(a["down"]),
+                }
+                for a in (adjustments or [])
+            ] or None
+
+        def display(m):
+            return mortar.snap_to_scale(m) if snap else m
+
         self.overlay.show_distances(
-            results[0]["meters"],
-            results[1]["meters"],
+            display(results[0]["meters"]),
+            display(results[1]["meters"]),
             float(self.cfg.get("display_seconds", 5.0)),
             adjustments,
         )
@@ -403,7 +483,12 @@ class App:
     def on_mode(self, active: bool):
         self._mode_action.setText("测距模式：开" if active else "测距模式：关")
         self.window.sync_mode(active)
-        self.bridge.notify.emit("测距模式已开启，左键点击测距" if active else "测距模式已关闭")
+        btn_label = {"left": "左键", "right": "右键", "middle": "中键"}.get(
+            self.cfg.get("measure_button", "right"), "右键"
+        )
+        self.bridge.notify.emit(
+            f"测距模式已开启，{btn_label}点击测距" if active else "测距模式已关闭"
+        )
         # 关闭模式不清除已显示的距离，停留计时由悬浮窗自行管理
 
     def on_notify(self, text):

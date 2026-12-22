@@ -83,3 +83,33 @@ def test_config_save_is_atomic(tmp_path, monkeypatch):
     assert not (tmp_path / "config.json.tmp").exists()
     data = json.loads(p.read_text(encoding="utf-8"))
     assert data["overlay_pos"] == [5, 6]
+
+
+def test_new_config_defaults():
+    """测距键默认右键、关闭结果默认 Ctrl+G、刻度对齐默认开启。"""
+    assert config.DEFAULTS["measure_button"] == "right"
+    assert config.DEFAULTS["close_result_hotkey"] == "ctrl+g"
+    assert config.DEFAULTS["snap_to_scale"] is True
+
+
+def test_config_sanitize_new_fields(tmp_path, monkeypatch):
+    """坏配置回退：非法鼠标键 / 快捷键 / 非布尔刻度开关。"""
+    import json
+    import config as cfgmod
+
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({
+        "measure_button": "side",
+        "close_result_hotkey": "ctrl+shift",
+        "snap_to_scale": "false",
+    }), encoding="utf-8")
+    monkeypatch.setattr(cfgmod, "config_path", lambda: str(p))
+    cfg = cfgmod.load()
+    assert cfg["measure_button"] == "right"
+    assert cfg["close_result_hotkey"] == "ctrl+g"
+    assert cfg["snap_to_scale"] is False
+
+    p.write_text(json.dumps({"snap_to_scale": "true", "measure_button": "left"}), encoding="utf-8")
+    cfg = cfgmod.load()
+    assert cfg["snap_to_scale"] is True
+    assert cfg["measure_button"] == "left"

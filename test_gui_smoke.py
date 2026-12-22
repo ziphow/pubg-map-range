@@ -156,6 +156,75 @@ def test_overlay_scale_clamped_and_saved(qapp):
 def test_default_config_has_scale_and_close_action():
     assert config.DEFAULTS["overlay_scale"] == 1.0
     assert config.DEFAULTS["close_action"] == "minimize"
+    assert config.DEFAULTS["snap_to_scale"] is True
+    assert config.DEFAULTS["measure_button"] == "right"
+    assert config.DEFAULTS["close_result_hotkey"] == "ctrl+g"
+
+
+def test_settings_has_new_controls(qapp):
+    """设置页需提供测距键、关闭结果快捷键、刻度对齐开关。"""
+    import app as appmod
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = dict(config.DEFAULTS)
+            self.mode = False
+            self.geo = qapp.primaryScreen().geometry()
+            self.overlay = Overlay(self.cfg, self.geo)
+        def tray_icon(self):
+            return appmod.App.tray_icon()
+        def apply_hotkey(self, *args):
+            pass
+        def quit(self):
+            pass
+
+    stub = StubApp()
+    win = appmod.SettingsWindow(stub)
+    assert win.button_combo.currentData() == "right"
+    assert win.close_edit.text() == "ctrl+g"
+    assert win.snap_check.isChecked() is True
+    win.close()
+    stub.overlay.close(); stub.overlay.controls.close()
+
+
+def test_on_click_snaps_to_game_scale(qapp, monkeypatch):
+    """开启对齐显示最近游戏档位；关闭后显示原始测距值。"""
+    import app as appmod
+
+    class FakeGeo:
+        def __init__(self, w, h):
+            self._w, self._h = w, h
+        def x(self): return 0
+        def y(self): return 0
+        def width(self): return self._w
+        def height(self): return self._h
+
+    class FakeScreen:
+        def devicePixelRatio(self): return 1.0
+        def geometry(self): return FakeGeo(1920, 1200)
+
+    fake = FakeScreen()
+    monkeypatch.setattr(appmod.QGuiApplication, "primaryScreen", staticmethod(lambda: fake))
+    monkeypatch.setattr(appmod.QGuiApplication, "screenAt", staticmethod(lambda p: fake))
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = dict(config.DEFAULTS)
+            self.geo = fake.geometry()
+            self.overlay = Overlay(self.cfg, self.geo)
+        def apply_hotkey(self, *args): pass
+        def tray_icon(self): return appmod.App.tray_icon()
+
+    stub = StubApp()
+    appmod.App.on_click(stub, 1920, 600)  # 右边缘：原始四档 400、三档 800
+    assert stub.overlay._z4.text().strip() == "四档  401 m"
+    assert stub.overlay._z3.text().strip() == "三档  700 m"
+
+    stub.cfg["snap_to_scale"] = False
+    appmod.App.on_click(stub, 1920, 600)
+    assert stub.overlay._z4.text().strip() == "四档  400 m"
+    assert stub.overlay._z3.text().strip() == "三档  800 m"
+    stub.overlay.close(); stub.overlay.controls.close()
 
 
 def test_settings_close_default_minimizes(qapp):
@@ -430,7 +499,10 @@ def test_overlay_edge_cases_after_scale_and_elevation(qapp):
 
 
 def test_on_click_physical_center_with_dpi_is_zero(qapp, monkeypatch):
-    """端到端：125% DPI 下点击物理屏幕中心，overlay 应显示 0 米。"""
+    """端到端：125% DPI 下点击物理屏幕中心，overlay 应显示 0 米。
+
+    刻度对齐会把 0 吸附成 121，故此处关闭对齐，单独校验坐标系换算。
+    """
     import app as appmod
 
     class FakeGeo:
@@ -452,6 +524,7 @@ def test_on_click_physical_center_with_dpi_is_zero(qapp, monkeypatch):
     class StubApp:
         def __init__(self):
             self.cfg = dict(config.DEFAULTS)
+            self.cfg["snap_to_scale"] = False  # 校验原始坐标，不吸附
             self.geo = fake.geometry()
             self.overlay = Overlay(self.cfg, self.geo)
             self.captured = None
